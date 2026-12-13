@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">LensLink</string>
+    <string name="subtitle_hud">Smartbriller • Tale-AI • Flic-kontroll</string>
+    <string name="menu_title">Kommandosenter</string>
+    <string name="flic_bar_title">Flic-kontroll</string>
+    <string name="flic_single">1x Trykk</string>
+    <string name="flic_double">2x Dobbelt</string>
+    <string name="flic_hold">Hold inne</string>
+    <string name="glasses_connected">Briller tilkoblet</string>
+    <string name="glasses_preview">Brille-speil aktiv</string>
+    <string name="ai_placeholder_notice">Demo-modus: Legg inn din ChatGPT-, Claude- eller egendefinerte API-nøkkel under AI-oppsett for ekte svar (eller aktiver Firebase AI Logic).</string>
+    <string name="tv_accessibility_desc">Leser undertekst fra apper på Android TV (som YouTube, Plex og Kodi) og sender den via Wi-Fi til LensLink-telefonen og Even G1-brillene.</string>
+</resources>

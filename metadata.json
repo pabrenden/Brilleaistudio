@@ -1,0 +1,6 @@
+{
+  "name": "LensLink",
+  "description": "Smart glasses companion app with voice AI, HUD web browser, teleprompter, and Flic button control.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

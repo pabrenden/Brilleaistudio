@@ -33,14 +33,14 @@ object EvenG1Graphics {
     private val CANVAS_BG = Color.rgb(2, 6, 4)
     private val HUD_GREEN = Color.rgb(0, 255, 132)
 
-    private fun createHudCanvas(): Pair<Bitmap, Canvas> {
+    internal fun createHudCanvas(): Pair<Bitmap, Canvas> {
         val bmp = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         c.drawColor(CANVAS_BG)
         return bmp to c
     }
 
-    private fun strokePaint(width: Float = 2.5f): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    internal fun strokePaint(width: Float = 2.5f): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = HUD_GREEN
         style = Paint.Style.STROKE
         strokeWidth = width
@@ -48,17 +48,17 @@ object EvenG1Graphics {
         strokeJoin = Paint.Join.ROUND
     }
 
-    private fun fillPaint(): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    internal fun fillPaint(): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = HUD_GREEN
         style = Paint.Style.FILL
     }
 
-    private fun bgCutoutPaint(): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    internal fun bgCutoutPaint(): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = CANVAS_BG
         style = Paint.Style.FILL
     }
 
-    private fun textPaint(
+    internal fun textPaint(
         size: Float,
         bold: Boolean = false,
         mono: Boolean = false,
@@ -75,7 +75,7 @@ object EvenG1Graphics {
         }
     }
 
-    private fun drawCornerReticles(c: Canvas, p: Paint, m: Float = 4f, len: Float = 14f) {
+    internal fun drawCornerReticles(c: Canvas, p: Paint, m: Float = 4f, len: Float = 14f) {
         val r = WIDTH - m
         val b = HEIGHT - m
         // Top-left
@@ -99,7 +99,12 @@ object EvenG1Graphics {
         stepIndex: Int,
         totalSteps: Int,
         headingDeg: Float,
-        destinationName: String
+        destinationName: String,
+        speedKmh: Int? = null,
+        speedLimitKmh: Int? = null,
+        nearestAlertBadge: String? = null,
+        nearestAlertDistMeters: Int? = null,
+        isSlipperyRisk: Boolean = false
     ): Bitmap {
         val (bmp, c) = createHudCanvas()
         val lineP = strokePaint(2.2f)
@@ -138,38 +143,79 @@ object EvenG1Graphics {
         }
         drawManeuverArrow(c, arrowSymbol, cx, cy, arrowStroke, fillP)
 
-        // Top right: Big crisp distance + compass pill + step index
+        // Top row: Distance + optional Speed Limit circle + Alert/Compass chip
         val distLabel = if (distanceMeters >= 1000) {
             String.format("%.1f km", distanceMeters / 1000f)
         } else {
             "$distanceMeters m"
         }
-        c.drawText(distLabel, 142f, 40f, textPaint(34f, bold = true))
+        c.drawText(distLabel, 142f, 40f, textPaint(32f, bold = true))
 
-        val compassDir = headingToCardinal(headingDeg)
-        val chipText = "$compassDir ${headingDeg.toInt()}°  •  ${stepIndex + 1}/${totalSteps.coerceAtLeast(1)}"
-        c.drawRoundRect(334f, 12f, 566f, 42f, 8f, 8f, lineP)
-        c.drawText(chipText, 450f, 34f, textPaint(18f, bold = true, mono = true, align = Paint.Align.CENTER))
-
-        // Middle: Up to 2 clean lines of instruction
-        val instrP = textPaint(23f, bold = true)
-        val lines = wrapSimple(instruction, 33)
-        lines.take(2).forEachIndexed { idx, line ->
-            c.drawText(line, 142f, 74f + idx * 27f, instrP)
+        if (speedLimitKmh != null) {
+            c.drawCircle(296f, 27f, 16f, strokePaint(2.2f))
+            c.drawText(
+                "$speedLimitKmh",
+                296f,
+                33f,
+                textPaint(16f, bold = true, mono = true, align = Paint.Align.CENTER)
+            )
         }
 
-        // Bottom: Destination + hollow step dots (no solid glare bar!)
-        c.drawText("MÅL: ${destinationName.take(22)}", 142f, 124f, textPaint(17f, mono = true))
-        val dotsTotal = totalSteps.coerceIn(1, 8)
+        val urgentAlert = nearestAlertBadge != null &&
+            ((nearestAlertDistMeters != null && nearestAlertDistMeters <= 1200) || isSlipperyRisk)
+        val compassDir = headingToCardinal(headingDeg)
+        val chipText = if (urgentAlert) {
+            val dTxt = nearestAlertDistMeters?.let {
+                if (it < 1000) " ${it}m" else String.format(" %.1fkm", it / 1000f)
+            }.orEmpty()
+            "⚠ ${nearestAlertBadge?.take(9)}$dTxt"
+        } else {
+            val spdPart = speedKmh?.let { "${it}km/t • " }.orEmpty()
+            "$spdPart$compassDir ${headingDeg.toInt()}° • ${stepIndex + 1}/${totalSteps.coerceAtLeast(1)}"
+        }
+
+        val chipLeft = if (speedLimitKmh != null) 324f else 306f
+        if (urgentAlert) {
+            c.drawRoundRect(chipLeft, 10f, 566f, 42f, 8f, 8f, fillP)
+            val invPaint = textPaint(16f, bold = true, mono = true, align = Paint.Align.CENTER).apply {
+                color = Color.BLACK
+            }
+            c.drawText(chipText.take(20), (chipLeft + 566f) / 2f, 32f, invPaint)
+        } else {
+            c.drawRoundRect(chipLeft, 10f, 566f, 42f, 8f, 8f, lineP)
+            c.drawText(chipText.take(22), (chipLeft + 566f) / 2f, 32f, textPaint(16f, bold = true, mono = true, align = Paint.Align.CENTER))
+        }
+
+        // Middle: Up to 2 clean lines of instruction
+        val instrP = textPaint(22f, bold = true)
+        val lines = wrapSimple(instruction, 34)
+        lines.take(2).forEachIndexed { idx, line ->
+            c.drawText(line, 142f, 73f + idx * 26f, instrP)
+        }
+
+        // Bottom: Speed / nearest radar / destination + step dots
+        val bottomLeft = buildString {
+            if (speedKmh != null) append("${speedKmh}km/t ")
+            if (!urgentAlert && nearestAlertBadge != null && nearestAlertDistMeters != null) {
+                val d = if (nearestAlertDistMeters < 1000) "${nearestAlertDistMeters}m"
+                else String.format("%.1fkm", nearestAlertDistMeters / 1000f)
+                append("• ${nearestAlertBadge.take(8)} $d")
+            } else {
+                if (isSlipperyRisk) append("• GLATT ")
+                append("• ${destinationName.take(16)}")
+            }
+        }.trim()
+        c.drawText(bottomLeft.take(30), 142f, 124f, textPaint(16f, mono = true))
+        val dotsTotal = totalSteps.coerceIn(1, 7)
         val activeDot = ((stepIndex.toFloat() / totalSteps.coerceAtLeast(1)) * dotsTotal).toInt().coerceIn(0, dotsTotal - 1)
-        val startDotX = 562f - (dotsTotal - 1) * 16f
+        val startDotX = 562f - (dotsTotal - 1) * 15f
         for (i in 0 until dotsTotal) {
-            val dx = startDotX + i * 16f
+            val dx = startDotX + i * 15f
             val dy = 119f
             if (i <= activeDot) {
-                c.drawCircle(dx, dy, 4.5f, fillP)
+                c.drawCircle(dx, dy, 4.2f, fillP)
             } else {
-                c.drawCircle(dx, dy, 4.5f, lineP)
+                c.drawCircle(dx, dy, 4.2f, lineP)
             }
         }
 
@@ -393,24 +439,28 @@ object EvenG1Graphics {
         val lineP = strokePaint(2f)
         drawCornerReticles(c, lineP)
 
-        c.drawText(tag.uppercase().take(28), 16f, 26f, textPaint(17f, bold = true, mono = true))
+        c.drawText(tag.uppercase().take(32), 16f, 24f, textPaint(16f, bold = true, mono = true))
         if (clockText.isNotBlank()) {
-            c.drawText(clockText, WIDTH - 16f, 26f, textPaint(17f, mono = true, align = Paint.Align.RIGHT))
+            c.drawText(clockText, WIDTH - 16f, 24f, textPaint(16f, mono = true, align = Paint.Align.RIGHT))
         }
-        c.drawLine(16f, 34f, WIDTH - 16f, 34f, strokePaint(1.5f))
+        c.drawLine(16f, 31f, WIDTH - 16f, 31f, strokePaint(1.5f))
 
         val titleClean = title.trim()
-        val bodyLines = wrapSimple(body.replace("\n", " ").trim(), 40)
-        if (titleClean.isNotBlank() && !body.startsWith(titleClean)) {
-            c.drawText(titleClean.take(36), 16f, 60f, textPaint(22f, bold = true))
-            val bodyPaint = textPaint(20f)
-            bodyLines.take(2).forEachIndexed { i, line ->
-                c.drawText(line, 16f, 88f + i * 26f, bodyPaint)
+        val bodyClean = body.replace("\n", " ").replace(Regex("\\s+"), " ").trim()
+        if (titleClean.isNotBlank() && !bodyClean.startsWith(titleClean)) {
+            c.drawText(titleClean.take(40), 16f, 52f, textPaint(19f, bold = true))
+            val bodyLines = wrapSimple(bodyClean, 44)
+            val fontSize = if (bodyLines.size >= 3) 17f else 19f
+            val stepY = if (bodyLines.size >= 3) 22f else 25f
+            bodyLines.take(3).forEachIndexed { i, line ->
+                c.drawText(line, 16f, 77f + i * stepY, textPaint(fontSize))
             }
         } else {
-            val bodyPaint = textPaint(22f, bold = true)
-            bodyLines.take(3).forEachIndexed { i, line ->
-                c.drawText(line, 16f, 64f + i * 28f, bodyPaint)
+            val bodyLines = wrapSimple(bodyClean, 44)
+            val fontSize = if (bodyLines.size >= 4) 17f else 20f
+            val stepY = if (bodyLines.size >= 4) 22f else 26f
+            bodyLines.take(4).forEachIndexed { i, line ->
+                c.drawText(line, 16f, 56f + i * stepY, textPaint(fontSize, bold = i == 0))
             }
         }
         return bmp
@@ -422,11 +472,16 @@ object EvenG1Graphics {
         tripKm: Float,
         headingDeg: Float,
         tempCelsius: String,
-        nextTurnHint: String
+        nextTurnHint: String,
+        speedLimitKmh: Int? = null,
+        nearestAlertBadge: String? = null,
+        nearestAlertDistMeters: Int? = null,
+        isSlipperyRisk: Boolean = false
     ): Bitmap {
         val (bmp, c) = createHudCanvas()
         val thinP = strokePaint(2f)
         val arcP = strokePaint(6f)
+        val fillP = fillPaint()
         drawCornerReticles(c, thinP)
 
         // Left: Speedometer gauge arc (cx=84, cy=78, r=52)
@@ -438,20 +493,40 @@ object EvenG1Graphics {
         c.drawText("$speedKmh", 84f, 84f, textPaint(40f, bold = true, mono = true, align = Paint.Align.CENTER))
         c.drawText("km/t", 84f, 108f, textPaint(16f, mono = true, align = Paint.Align.CENTER))
 
-        // Right: Telemetry metrics + Next Turn
+        // Right: Telemetry metrics + Speed limit + Radar warning
         val dir = headingToCardinal(headingDeg)
         c.drawText(
-            String.format("TUR %.2f km  •  MAKS %d  •  %s %d°", tripKm, maxSpeedKmh, dir, headingDeg.toInt()),
+            String.format("TUR %.1f km • %s %d° • %s", tripKm, dir, headingDeg.toInt(), tempCelsius),
             158f,
-            30f,
-            textPaint(16f, mono = true)
+            28f,
+            textPaint(15f, mono = true)
         )
-        c.drawText("UTE: $tempCelsius", WIDTH - 16f, 56f, textPaint(18f, bold = true, mono = true, align = Paint.Align.RIGHT))
-        c.drawLine(158f, 40f, WIDTH - 16f, 40f, strokePaint(1.5f))
+        if (speedLimitKmh != null) {
+            c.drawCircle(WIDTH - 32f, 34f, 18f, strokePaint(2.2f))
+            c.drawText("$speedLimitKmh", WIDTH - 32f, 40f, textPaint(17f, bold = true, mono = true, align = Paint.Align.CENTER))
+        }
+        c.drawLine(158f, 40f, WIDTH - 58f, 40f, strokePaint(1.5f))
 
-        val lines = wrapSimple(nextTurnHint.ifBlank { "Klar til kjøring • Flic 1x: Nullstill tur" }, 34)
-        lines.take(2).forEachIndexed { i, line ->
-            c.drawText(line, 158f, 84f + i * 26f, textPaint(21f, bold = i == 0))
+        val urgentAlert = nearestAlertBadge != null &&
+            ((nearestAlertDistMeters != null && nearestAlertDistMeters <= 1200) || isSlipperyRisk)
+        if (urgentAlert) {
+            val dTxt = nearestAlertDistMeters?.let {
+                if (it < 1000) " ${it}m" else String.format(" %.1fkm", it / 1000f)
+            }.orEmpty()
+            c.drawRoundRect(158f, 48f, WIDTH - 18f, 76f, 6f, 6f, fillP)
+            val invPaint = textPaint(18f, bold = true, mono = true).apply { color = Color.BLACK }
+            c.drawText("⚠ ${nearestAlertBadge?.take(14)}$dTxt", 168f, 68f, invPaint)
+            c.drawText(nextTurnHint.take(32), 158f, 112f, textPaint(19f, bold = true))
+        } else {
+            val radarTail = if (nearestAlertBadge != null && nearestAlertDistMeters != null) {
+                val d = if (nearestAlertDistMeters < 1000) "${nearestAlertDistMeters}m"
+                else String.format("%.1fkm", nearestAlertDistMeters / 1000f)
+                " (${nearestAlertBadge.take(9)} $d)"
+            } else ""
+            val lines = wrapSimple(nextTurnHint.ifBlank { "Klar til kjøring" } + radarTail, 34)
+            lines.take(2).forEachIndexed { i, line ->
+                c.drawText(line, 158f, 82f + i * 26f, textPaint(21f, bold = i == 0))
+            }
         }
         return bmp
     }

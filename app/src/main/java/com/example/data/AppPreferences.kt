@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -46,12 +47,26 @@ class AppPreferences(private val context: Context) {
         val AMBIENT_PROFILE = stringPreferencesKey("ambient_profile")
         val AMBIENT_CUSTOM_NOTE = stringPreferencesKey("ambient_custom_note")
         val AMBIENT_SPEAK = booleanPreferencesKey("ambient_speak")
+        val AMBIENT_COOLDOWN_SEC = intPreferencesKey("ambient_cooldown_sec")
+        val CONVERSATE_PREP_NOTES = stringPreferencesKey("conversate_prep_notes")
+        val CONVERSATE_SHOW_CAPTIONS = booleanPreferencesKey("conversate_show_captions")
+        val CONVERSATE_SHOW_CUES = booleanPreferencesKey("conversate_show_cues")
+        val CONVERSATE_TRANSLATE = booleanPreferencesKey("conversate_translate")
+        val CONVERSATE_TARGET_LANG = stringPreferencesKey("conversate_target_lang")
+        val CONVERSATE_PRO_MODE = booleanPreferencesKey("conversate_pro_mode")
+        val CONVERSATE_SESSIONS_JSON = stringPreferencesKey("conversate_sessions_json")
         val FACE_PROFILES_JSON = stringPreferencesKey("face_profiles_json")
         val HA_BASE_URL = stringPreferencesKey("ha_base_url")
         val HA_TOKEN = stringPreferencesKey("ha_token")
         val SMART_SCENES_JSON = stringPreferencesKey("smart_scenes_json")
         val G1_CHECKLIST_JSON = stringPreferencesKey("g1_checklist_json")
         val TV_TARGET_IP = stringPreferencesKey("tv_target_ip")
+        val NOTIF_FILTER_JSON = stringPreferencesKey("notif_filter_json")
+        val POWER_REGION = stringPreferencesKey("power_region")
+        val STOCK_SYMBOLS = stringPreferencesKey("stock_symbols")
+        val TOTP_ACCOUNTS_JSON = stringPreferencesKey("totp_accounts_json")
+        val DATEX_USER = stringPreferencesKey("datex_user")
+        val DATEX_PASS = stringPreferencesKey("datex_pass")
     }
 
     val aiConfigFlow: Flow<AiConfig> = context.dataStore.data.map { prefs ->
@@ -72,10 +87,23 @@ class AppPreferences(private val context: Context) {
     val ambientConfigFlow: Flow<AmbientConfig> = context.dataStore.data.map { prefs ->
         AmbientConfig(
             enabled = false, // Always start off on launch for mic privacy, user toggles on
-            profile = enumOrDefault(prefs[Keys.AMBIENT_PROFILE], AmbientContextProfile.GENERAL),
+            profile = enumOrDefault(prefs[Keys.AMBIENT_PROFILE], AmbientContextProfile.AUTO_COPILOT),
             customContextNote = prefs[Keys.AMBIENT_CUSTOM_NOTE].orEmpty(),
-            speakSuggestions = prefs[Keys.AMBIENT_SPEAK] ?: false
+            speakSuggestions = prefs[Keys.AMBIENT_SPEAK] ?: false,
+            suggestionCooldownSec = (prefs[Keys.AMBIENT_COOLDOWN_SEC] ?: 12).coerceIn(5, 60),
+            prepNotes = prefs[Keys.CONVERSATE_PREP_NOTES].orEmpty(),
+            showLiveCaptionsOnGlasses = prefs[Keys.CONVERSATE_SHOW_CAPTIONS] ?: true,
+            showAiCuesOnGlasses = prefs[Keys.CONVERSATE_SHOW_CUES] ?: true,
+            hideGlassesDisplay = false,
+            liveTranslationEnabled = prefs[Keys.CONVERSATE_TRANSLATE] ?: false,
+            targetLanguage = enumOrDefault(prefs[Keys.CONVERSATE_TARGET_LANG], TranslatorLanguage.NORWEGIAN),
+            proModeEnabled = prefs[Keys.CONVERSATE_PRO_MODE] ?: true
         )
+    }
+
+    val conversateSessionsFlow: Flow<List<ConversateSessionRecord>> = context.dataStore.data.map { prefs ->
+        val raw = prefs[Keys.CONVERSATE_SESSIONS_JSON]
+        if (raw.isNullOrBlank()) emptyList() else parseConversateSessions(raw)
     }
 
     val flicMappingFlow: Flow<FlicMapping> = context.dataStore.data.map { prefs ->
@@ -133,11 +161,97 @@ class AppPreferences(private val context: Context) {
         prefs[Keys.TV_TARGET_IP].orEmpty()
     }
 
+    val notificationFilterFlow: Flow<NotificationFilterConfig> = context.dataStore.data.map { prefs ->
+        val raw = prefs[Keys.NOTIF_FILTER_JSON]
+        if (raw.isNullOrBlank()) NotificationFilterConfig() else parseNotifFilter(raw)
+    }
+
+    val powerRegionFlow: Flow<PowerPriceRegion> = context.dataStore.data.map { prefs ->
+        enumOrDefault(prefs[Keys.POWER_REGION], PowerPriceRegion.NO1)
+    }
+
+    val stockSymbolsFlow: Flow<List<String>> = context.dataStore.data.map { prefs ->
+        val raw = prefs[Keys.STOCK_SYMBOLS]
+        if (raw.isNullOrBlank()) {
+            listOf("EQNR.OL", "DNB.OL", "AAPL", "USDNOK=X")
+        } else {
+            raw.split(",").map { it.trim().uppercase() }.filter { it.isNotBlank() }
+        }
+    }
+
+    val totpAccountsFlow: Flow<List<TotpAccount>> = context.dataStore.data.map { prefs ->
+        val raw = prefs[Keys.TOTP_ACCOUNTS_JSON]
+        if (raw.isNullOrBlank()) emptyList() else parseTotpAccounts(raw)
+    }
+
+    val datexConfigFlow: Flow<DatexConfig> = context.dataStore.data.map { prefs ->
+        DatexConfig(
+            username = prefs[Keys.DATEX_USER].orEmpty(),
+            password = prefs[Keys.DATEX_PASS].orEmpty()
+        )
+    }
+
     suspend fun saveAmbientConfig(config: AmbientConfig) {
         context.dataStore.edit { prefs ->
             prefs[Keys.AMBIENT_PROFILE] = config.profile.name
             prefs[Keys.AMBIENT_CUSTOM_NOTE] = config.customContextNote
             prefs[Keys.AMBIENT_SPEAK] = config.speakSuggestions
+            prefs[Keys.AMBIENT_COOLDOWN_SEC] = config.suggestionCooldownSec.coerceIn(5, 60)
+            prefs[Keys.CONVERSATE_PREP_NOTES] = config.prepNotes.take(6000)
+            prefs[Keys.CONVERSATE_SHOW_CAPTIONS] = config.showLiveCaptionsOnGlasses
+            prefs[Keys.CONVERSATE_SHOW_CUES] = config.showAiCuesOnGlasses
+            prefs[Keys.CONVERSATE_TRANSLATE] = config.liveTranslationEnabled
+            prefs[Keys.CONVERSATE_TARGET_LANG] = config.targetLanguage.name
+            prefs[Keys.CONVERSATE_PRO_MODE] = config.proModeEnabled
+        }
+    }
+
+    suspend fun saveConversateSessions(sessions: List<ConversateSessionRecord>) {
+        val arr = JSONArray()
+        sessions.take(15).forEach { s ->
+            val transArr = JSONArray()
+            s.transcript.takeLast(120).forEach { t ->
+                transArr.put(JSONObject().apply {
+                    put("id", t.id)
+                    put("time", t.timeLabel)
+                    put("orig", t.originalText)
+                    if (!t.translatedText.isNullOrBlank()) put("trans", t.translatedText)
+                    put("star", t.isStarred)
+                })
+            }
+            val cueArr = JSONArray()
+            s.cues.takeLast(40).forEach { c ->
+                cueArr.put(JSONObject().apply {
+                    put("id", c.id)
+                    put("time", c.timeLabel)
+                    put("text", c.text)
+                    put("direct", c.isDirectReply)
+                    put("prov", c.providerLabel)
+                    put("cat", c.category.name)
+                    put("head", c.headline)
+                })
+            }
+            val sumObj = s.summary?.let { sum ->
+                JSONObject().apply {
+                    put("overview", sum.overview)
+                    put("conclusions", JSONArray(sum.conclusions))
+                    put("actions", JSONArray(sum.actionItems))
+                    put("topics", JSONArray(sum.keyTopics))
+                    put("genAt", sum.generatedAtLabel)
+                }
+            }
+            arr.put(JSONObject().apply {
+                put("id", s.id)
+                put("title", s.title)
+                put("dt", s.dateTimeLabel)
+                put("dur", s.durationLabel)
+                put("transcript", transArr)
+                put("cues", cueArr)
+                if (sumObj != null) put("summary", sumObj)
+            })
+        }
+        context.dataStore.edit { prefs ->
+            prefs[Keys.CONVERSATE_SESSIONS_JSON] = arr.toString()
         }
     }
 
@@ -311,6 +425,89 @@ class AppPreferences(private val context: Context) {
         }
     }
 
+    suspend fun saveNotificationFilter(cfg: NotificationFilterConfig) {
+        val obj = JSONObject().apply {
+            put("enabled", cfg.enabled)
+            put("sms", cfg.allowSms)
+            put("msg", cfg.allowMessaging)
+            put("mail", cfg.allowEmail)
+            put("calls", cfg.allowCalls)
+            put("other", cfg.allowOther)
+            put("autoPush", cfg.autoPushToG1)
+        }
+        context.dataStore.edit { prefs ->
+            prefs[Keys.NOTIF_FILTER_JSON] = obj.toString()
+        }
+    }
+
+    suspend fun savePowerRegion(region: PowerPriceRegion) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.POWER_REGION] = region.name
+        }
+    }
+
+    suspend fun saveStockSymbols(symbols: List<String>) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.STOCK_SYMBOLS] = symbols.joinToString(",") { it.trim().uppercase() }
+        }
+    }
+
+    suspend fun saveTotpAccounts(accounts: List<TotpAccount>) {
+        val arr = JSONArray()
+        accounts.forEach { a ->
+            arr.put(JSONObject().apply {
+                put("id", a.id)
+                put("issuer", a.issuer)
+                put("account", a.accountName)
+                put("secret", a.secretBase32)
+                put("digits", a.digits)
+                put("period", a.periodSec)
+            })
+        }
+        context.dataStore.edit { prefs ->
+            prefs[Keys.TOTP_ACCOUNTS_JSON] = arr.toString()
+        }
+    }
+
+    suspend fun saveDatexConfig(cfg: DatexConfig) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.DATEX_USER] = cfg.username.trim()
+            prefs[Keys.DATEX_PASS] = cfg.password.trim()
+        }
+    }
+
+    private fun parseNotifFilter(raw: String): NotificationFilterConfig {
+        return runCatching {
+            val obj = JSONObject(raw)
+            NotificationFilterConfig(
+                enabled = obj.optBoolean("enabled", true),
+                allowSms = obj.optBoolean("sms", true),
+                allowMessaging = obj.optBoolean("msg", true),
+                allowEmail = obj.optBoolean("mail", true),
+                allowCalls = obj.optBoolean("calls", true),
+                allowOther = obj.optBoolean("other", false),
+                autoPushToG1 = obj.optBoolean("autoPush", true)
+            )
+        }.getOrElse { NotificationFilterConfig() }
+    }
+
+    private fun parseTotpAccounts(raw: String): List<TotpAccount> {
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val obj = arr.getJSONObject(i)
+                TotpAccount(
+                    id = obj.getString("id"),
+                    issuer = obj.optString("issuer", "2FA"),
+                    accountName = obj.optString("account", ""),
+                    secretBase32 = obj.getString("secret"),
+                    digits = obj.optInt("digits", 6),
+                    periodSec = obj.optInt("period", 30)
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
     private fun parseScenes(raw: String): List<SmartHomeScene> {
         return runCatching {
             val arr = JSONArray(raw)
@@ -340,6 +537,65 @@ class AppPreferences(private val context: Context) {
                 )
             }
         }.getOrDefault(emptyList())
+    }
+
+    private fun parseConversateSessions(raw: String): List<ConversateSessionRecord> {
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val obj = arr.getJSONObject(i)
+                val transArr = obj.optJSONArray("transcript") ?: JSONArray()
+                val transcript = (0 until transArr.length()).map { j ->
+                    val t = transArr.getJSONObject(j)
+                    ConversateTranscriptEntry(
+                        id = t.optString("id", "t_$j"),
+                        timeLabel = t.optString("time", ""),
+                        originalText = t.optString("orig", ""),
+                        translatedText = t.optString("trans", "").ifBlank { null },
+                        isStarred = t.optBoolean("star", false)
+                    )
+                }
+                val cueArr = obj.optJSONArray("cues") ?: JSONArray()
+                val cues = (0 until cueArr.length()).map { j ->
+                    val c = cueArr.getJSONObject(j)
+                    AmbientInsight(
+                        id = c.optString("id", "c_$j"),
+                        timeLabel = c.optString("time", ""),
+                        text = c.optString("text", ""),
+                        isDirectReply = c.optBoolean("direct", false),
+                        providerLabel = c.optString("prov", ""),
+                        category = enumOrDefault(c.optString("cat"), ConversateCueCategory.SUGGESTION),
+                        headline = c.optString("head", "")
+                    )
+                }
+                val sumObj = obj.optJSONObject("summary")
+                val summary = sumObj?.let { so ->
+                    ConversateSummary(
+                        overview = so.optString("overview", ""),
+                        conclusions = jsonArrayToStrings(so.optJSONArray("conclusions")),
+                        actionItems = jsonArrayToStrings(so.optJSONArray("actions")),
+                        keyTopics = jsonArrayToStrings(so.optJSONArray("topics")),
+                        generatedAtLabel = so.optString("genAt", "")
+                    )
+                }
+                ConversateSessionRecord(
+                    id = obj.getString("id"),
+                    title = obj.optString("title", "Conversate-sesjon"),
+                    dateTimeLabel = obj.optString("dt", ""),
+                    durationLabel = obj.optString("dur", "00:00"),
+                    transcript = transcript,
+                    cues = cues,
+                    summary = summary
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun jsonArrayToStrings(arr: JSONArray?): List<String> {
+        if (arr == null) return emptyList()
+        return (0 until arr.length()).mapNotNull { idx ->
+            arr.optString(idx, "").trim().takeIf { it.isNotEmpty() }
+        }
     }
 
     companion object {

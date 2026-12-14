@@ -12,6 +12,10 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 
+    <!-- Calendar HUD & Fitness Step Counter -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
+
     <!-- Legacy Bluetooth permissions on Android 11 and lower -->
     <uses-permission
         android:name="android.permission.BLUETOOTH"
@@ -123,6 +127,16 @@
             <meta-data
                 android:name="android.accessibilityservice"
                 android:resource="@xml/tv_subtitle_accessibility_config" />
+        </service>
+
+        <service
+            android:name=".hardware.LensLinkNotificationService"
+            android:exported="true"
+            android:label="LensLink Varslingsspeil"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
         </service>
     </application>
 

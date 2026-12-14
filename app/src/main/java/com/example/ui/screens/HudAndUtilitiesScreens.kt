@@ -98,6 +98,10 @@ fun GlassesHudScreen(
     onUpdatePinnedNote: (String) -> Unit,
     onUpdateSettings: (HudSettings) -> Unit,
     onClearG1: () -> Unit,
+    onSetG1Brightness: (Int) -> Unit,
+    onSetG1SilentMode: (Boolean) -> Unit,
+    onSetG1HeadUp: (Boolean, Int) -> Unit,
+    onRefreshG1Battery: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var noteInput by remember(pinnedNote) { mutableStateOf(pinnedNote) }
@@ -316,12 +320,89 @@ fun GlassesHudScreen(
                     colors = SliderDefaults.colors(thumbColor = CyanHud, activeTrackColor = CyanHud)
                 )
 
-                Text("Lysstyrke (${(hudSettings.brightness * 100).toInt()}%)", style = HudMonoStyle, color = SlateMuted)
+                Text("Telefon-HUD lysstyrke (${(hudSettings.brightness * 100).toInt()}%)", style = HudMonoStyle, color = SlateMuted)
                 Slider(
                     value = hudSettings.brightness,
                     onValueChange = { onUpdateSettings(hudSettings.copy(brightness = it)) },
                     valueRange = 0.35f..1.0f,
                     colors = SliderDefaults.colors(thumbColor = EmeraldHud, activeTrackColor = EmeraldHud)
+                )
+            }
+        }
+
+        // Feature #8: Real Even G1 Hardware Controls (0x01, 0x03, 0x0B, 0x2C)
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = ObsidianCard,
+            border = BorderStroke(1.dp, EmeraldHud.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Even G1 Maskinvarekontroll (BLE)", style = MaterialTheme.typography.titleMedium, color = EmeraldHud)
+                    OutlinedButton(onClick = onRefreshG1Battery) {
+                        Text("Batteri 0x2C", style = HudMonoStyle)
+                    }
+                }
+
+                val lBat = g1Status.leftBatteryPct?.let { "$it%" } ?: "--%"
+                val rBat = g1Status.rightBatteryPct?.let { "$it%" } ?: "--%"
+                Text(
+                    "Batteri Venstre: $lBat  •  Høyre: $rBat  •  ${if (g1Status.anyGlassesConnected) "Tilkoblet" else "Demo/Frakoblet"}",
+                    style = HudMonoStyle,
+                    color = CyanHud
+                )
+
+                Text(
+                    "G1 LED-lysstyrke (0x01): ${g1Status.g1BrightnessLevel}/42",
+                    style = HudMonoStyle,
+                    color = SlateMuted
+                )
+                Slider(
+                    value = g1Status.g1BrightnessLevel.toFloat(),
+                    onValueChange = { onSetG1Brightness(it.toInt()) },
+                    valueRange = 0f..42f,
+                    colors = SliderDefaults.colors(thumbColor = EmeraldHud, activeTrackColor = EmeraldHud)
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Stillemodus / Ikke forstyrr (0x03)", style = MaterialTheme.typography.bodyMedium)
+                        Text("Demper brillevarsler på Even G1", style = MaterialTheme.typography.bodySmall, color = SlateMuted)
+                    }
+                    Switch(
+                        checked = g1Status.silentMode,
+                        onCheckedChange = onSetG1SilentMode
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Head-Up Tilt-aktivering (0x0B)", style = MaterialTheme.typography.bodyMedium)
+                        Text("Vinkel: ${g1Status.headUpAngleDeg}° opp for dashbord", style = MaterialTheme.typography.bodySmall, color = SlateMuted)
+                    }
+                    Switch(
+                        checked = g1Status.headUpEnabled,
+                        onCheckedChange = { onSetG1HeadUp(it, g1Status.headUpAngleDeg) }
+                    )
+                }
+                Slider(
+                    value = g1Status.headUpAngleDeg.toFloat(),
+                    onValueChange = { onSetG1HeadUp(g1Status.headUpEnabled, it.toInt()) },
+                    valueRange = 10f..45f,
+                    colors = SliderDefaults.colors(thumbColor = CyanHud, activeTrackColor = CyanHud)
                 )
             }
         }

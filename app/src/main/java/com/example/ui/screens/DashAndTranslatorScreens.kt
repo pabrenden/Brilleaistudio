@@ -63,10 +63,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.data.NavigationState
+import com.example.data.RoadRadarState
 import com.example.data.TranslationEntry
 import com.example.data.TranslatorLanguage
 import com.example.hardware.EvenG1Graphics
 import com.example.ui.theme.AmberHud
+import com.example.ui.theme.CoralAlert
 import com.example.ui.theme.CyanHud
 import com.example.ui.theme.EmeraldHud
 import com.example.ui.theme.HudBorder
@@ -74,21 +76,29 @@ import com.example.ui.theme.HudMonoStyle
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.SlateMuted
+import java.util.Locale
 
 @Composable
 fun SpeedDashboardScreen(
     navState: NavigationState,
+    radarState: RoadRadarState,
     hasLocationPermission: Boolean,
     outsideTemp: String,
     onStartSensors: () -> Unit,
     onResetTrip: () -> Unit,
     onPushDashToGlasses: () -> Unit,
+    onToggleRadar: () -> Unit,
+    onRefreshRadar: () -> Unit,
+    onOpenFullRadar: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val locLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { res ->
-        if (res.values.any { it }) onStartSensors()
+        if (res.values.any { it }) {
+            onStartSensors()
+            onRefreshRadar()
+        }
     }
 
     LaunchedEffect(hasLocationPermission) {
@@ -98,6 +108,7 @@ fun SpeedDashboardScreen(
     val nextStep = navState.steps.getOrNull(navState.currentStepIndex)
     val nextHint = nextStep?.let { "${it.arrowSymbol} ${it.instruction} (${it.distanceMeters} m)" }
         ?: if (navState.hasGpsLock) "GPS aktiv • Klar til kjøring" else "Venter på GPS-signal…"
+    val nearestAlert = radarState.activeWarning ?: radarState.alerts.firstOrNull()
 
     val g1Bmp = remember(
         navState.speedKmh.toInt(),
@@ -105,7 +116,10 @@ fun SpeedDashboardScreen(
         (navState.tripDistanceMeters / 10f).toInt(),
         navState.headingDegrees.toInt() / 5,
         outsideTemp,
-        nextHint
+        nextHint,
+        radarState.currentSpeedLimitKmh,
+        nearestAlert,
+        radarState.isSlipperyRisk
     ) {
         EvenG1Graphics.renderSpeedDashBmp(
             speedKmh = navState.speedKmh.toInt(),
@@ -113,7 +127,11 @@ fun SpeedDashboardScreen(
             tripKm = navState.tripDistanceMeters / 1000f,
             headingDeg = navState.headingDegrees,
             tempCelsius = outsideTemp,
-            nextTurnHint = nextHint
+            nextTurnHint = nextHint,
+            speedLimitKmh = radarState.currentSpeedLimitKmh,
+            nearestAlertBadge = nearestAlert?.type?.shortBadge,
+            nearestAlertDistMeters = nearestAlert?.distanceMeters,
+            isSlipperyRisk = radarState.isSlipperyRisk
         ).asImageBitmap()
     }
 
@@ -197,6 +215,38 @@ fun SpeedDashboardScreen(
                 accent = CyanHud,
                 modifier = Modifier.weight(1f)
             )
+        }
+
+        Surface(
+            onClick = onOpenFullRadar,
+            shape = RoundedCornerShape(16.dp),
+            color = ObsidianCard,
+            border = BorderStroke(1.dp, if (radarState.activeWarning != null) AmberHud else HudBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("VEGVESEN-RADAR & FARTSGRENSE", style = HudMonoStyle, color = AmberHud)
+                    FilterChip(
+                        selected = radarState.active,
+                        onClick = onToggleRadar,
+                        label = { Text(if (radarState.active) "PÅ" else "AV") }
+                    )
+                }
+                val limitTxt = radarState.currentSpeedLimitKmh?.let { "$it km/t" } ?: "--"
+                val alertTxt = nearestAlert?.let {
+                    val d = if (it.distanceMeters < 1000) "${it.distanceMeters} m" else String.format(Locale.US, "%.1f km", it.distanceMeters / 1000f)
+                    "${it.title} ($d)"
+                } ?: radarState.statusMessage
+                Text("Fartsgrense: $limitTxt • $alertTxt", style = MaterialTheme.typography.titleSmall)
+                if (radarState.isSlipperyRisk) {
+                    Text("⚠ Fare for glatt føre (${radarState.roadTempC?.let { String.format(Locale.US, "%.1f°C", it) } ?: ""})", color = CoralAlert)
+                }
+            }
         }
 
         Surface(

@@ -41,16 +41,18 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -60,7 +62,9 @@ import androidx.compose.ui.unit.dp
 import com.example.data.FlashcardItem
 import com.example.data.G1MiniApp
 import com.example.data.LiveTickerSnapshot
+import com.example.hardware.ChessGameState
 import com.example.hardware.EvenG1Graphics
+import com.example.hardware.EvenG1MoreGraphics
 import com.example.ui.theme.AmberHud
 import com.example.ui.theme.CoralAlert
 import com.example.ui.theme.CyanHud
@@ -92,6 +96,16 @@ fun MiniAppsScreen(
     hiitRunning: Boolean,
     riddleText: String,
     riddleLoading: Boolean,
+    chessState: ChessGameState,
+    chessSelectedSquare: Pair<Int, Int>?,
+    flappyBirdY: Float,
+    flappyPipeX: Float,
+    flappyGapY: Float,
+    flappyScore: Int,
+    flappyGameOver: Boolean,
+    flappyRunning: Boolean,
+    fastBleGameMode: Boolean,
+    onToggleFastBleGameMode: () -> Unit,
     onSelectApp: (G1MiniApp) -> Unit,
     onRunnerJumpOrRestart: () -> Unit,
     onRunnerTogglePause: () -> Unit,
@@ -103,6 +117,12 @@ fun MiniAppsScreen(
     onHiitToggle: () -> Unit,
     onHiitReset: () -> Unit,
     onGenerateRiddle: (String) -> Unit,
+    onChessTapSquare: (Int, Int) -> Unit,
+    onChessMoveText: (String) -> Unit,
+    onChessSpeakMove: () -> Unit,
+    onChessReset: () -> Unit,
+    onFlappyFlapOrRestart: () -> Unit,
+    onFlappyTogglePause: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -121,10 +141,26 @@ fun MiniAppsScreen(
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("G1 & G2-tilpassede Brille-Apper", style = MaterialTheme.typography.titleMedium, color = CyanHud)
                 Text(
-                    "Velg en app nedenfor. Alt speiles til Even G1 (576×136 BMP / tekst) og styres med Flic 1x / 2x.",
+                    "Velg en app nedenfor. Alt speiles til Even G1 og styres med Flic 1x / 2x.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = SlateMuted
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Lynrask 0x4E spillmodus (anbefalt)", style = MaterialTheme.typography.bodyMedium, color = EmeraldHud)
+                        Text(
+                            if (fastBleGameMode) "1 BLE-pakke/frame (~20ms) for flytende FPS"
+                            else "53 BLE-pakker/frame (tung BMP-grafikk)",
+                            style = HudMonoStyle,
+                            color = SlateMuted
+                        )
+                    }
+                    Switch(checked = fastBleGameMode, onCheckedChange = { onToggleFastBleGameMode() })
+                }
             }
         }
 
@@ -140,6 +176,8 @@ fun MiniAppsScreen(
                     G1MiniApp.WEATHER_CRYPTO_TICKER -> Icons.Default.WbSunny
                     G1MiniApp.HIIT_INTERVAL -> Icons.Default.FitnessCenter
                     G1MiniApp.AI_RIDDLE_STORY -> Icons.Default.AutoAwesome
+                    G1MiniApp.CHESS_AI -> Icons.Default.SportsEsports
+                    G1MiniApp.FLAPPY_G1 -> Icons.Default.SportsEsports
                 }
                 FilterChip(
                     selected = activeApp == app,
@@ -210,6 +248,26 @@ fun MiniAppsScreen(
                 riddleText = riddleText,
                 isLoading = riddleLoading,
                 onGenerate = onGenerateRiddle
+            )
+
+            G1MiniApp.CHESS_AI -> ChessBoardMiniAppCard(
+                state = chessState,
+                selectedSquare = chessSelectedSquare,
+                onTapSquare = onChessTapSquare,
+                onSubmitMove = onChessMoveText,
+                onSpeakMove = onChessSpeakMove,
+                onReset = onChessReset
+            )
+
+            G1MiniApp.FLAPPY_G1 -> FlappyG1Card(
+                birdY = flappyBirdY,
+                pipeX = flappyPipeX,
+                gapY = flappyGapY,
+                score = flappyScore,
+                gameOver = flappyGameOver,
+                running = flappyRunning,
+                onFlapOrRestart = onFlappyFlapOrRestart,
+                onTogglePause = onFlappyTogglePause
             )
         }
     }
@@ -552,9 +610,178 @@ private fun RiddleStoryCard(
                         .weight(1f)
                         .height(48.dp)
                 ) {
-                    Text("Kort Historie")
+                    Text("Ny Historie")
                 }
             }
         }
     }
 }
+
+@Composable
+private fun ChessBoardMiniAppCard(
+    state: ChessGameState,
+    selectedSquare: Pair<Int, Int>?,
+    onTapSquare: (Int, Int) -> Unit,
+    onSubmitMove: (String) -> Unit,
+    onSpeakMove: () -> Unit,
+    onReset: () -> Unit
+) {
+    var moveInput by remember { mutableStateOf("") }
+    val chessBmp = remember(state.board, state.lastMoveText, state.statusText) {
+        EvenG1MoreGraphics.renderChessBmp(state.board, state.lastMoveText, state.statusText).asImageBitmap()
+    }
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = ObsidianCard,
+        border = BorderStroke(1.dp, EmeraldHud.copy(alpha = 0.5f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Brille-Sjakk mot AI (G2 → G1)", style = MaterialTheme.typography.titleMedium, color = CyanHud)
+            Image(
+                bitmap = chessBmp,
+                contentDescription = "G1 sjakkbrett grafikk",
+                contentScale = ContentScale.FillWidth,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(92.dp)
+                    .clip(RoundedCornerShape(12.dp))
+            )
+            // Interactive 8x8 phone board
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF04090E))
+                    .padding(4.dp)
+            ) {
+                for (r in 0..7) {
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        for (c in 0..7) {
+                            val ch = state.board.getOrNull(r)?.getOrNull(c) ?: '.'
+                            val isSel = selectedSquare == (r to c)
+                            val dark = (r + c) % 2 == 1
+                            val bg = when {
+                                isSel -> CyanHud.copy(alpha = 0.45f)
+                                dark -> Color(0xFF0E1B24)
+                                else -> Color(0xFF182936)
+                            }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(34.dp)
+                                    .background(bg)
+                                    .clickable { onTapSquare(r, c) }
+                            ) {
+                                if (ch != '.') {
+                                    Text(
+                                        text = chessUnicode(ch),
+                                        color = if (ch.isUpperCase()) EmeraldHud else AmberHud,
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = moveInput,
+                    onValueChange = { moveInput = it },
+                    label = { Text("Trekk (f.eks. e2 e4)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                Button(
+                    onClick = {
+                        onSubmitMove(moveInput)
+                        moveInput = ""
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldHud, contentColor = ObsidianBg),
+                    modifier = Modifier.height(52.dp)
+                ) {
+                    Text("Spill")
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onSpeakMove,
+                    colors = ButtonDefaults.buttonColors(containerColor = CyanHud, contentColor = ObsidianBg),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                ) {
+                    Text("Snakk trekk (Flic 1x)")
+                }
+                OutlinedButton(
+                    onClick = onReset,
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Text("Nytt parti")
+                }
+            }
+        }
+    }
+}
+
+private fun chessUnicode(ch: Char): String = when (ch) {
+    'K' -> "♔"; 'Q' -> "♕"; 'R' -> "♖"; 'B' -> "♗"; 'N' -> "♘"; 'P' -> "♙"
+    'k' -> "♚"; 'q' -> "♛"; 'r' -> "♜"; 'b' -> "♝"; 'n' -> "♞"; 'p' -> "♟"
+    else -> ""
+}
+
+@Composable
+private fun FlappyG1Card(
+    birdY: Float,
+    pipeX: Float,
+    gapY: Float,
+    score: Int,
+    gameOver: Boolean,
+    running: Boolean,
+    onFlapOrRestart: () -> Unit,
+    onTogglePause: () -> Unit
+) {
+    val bmp = remember(birdY, pipeX, gapY, score, gameOver) {
+        EvenG1MoreGraphics.renderFlappyG1Bmp(birdY, pipeX, gapY, score, gameOver).asImageBitmap()
+    }
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = Color(0xFF02050A),
+        border = BorderStroke(1.5.dp, if (gameOver) CoralAlert else CyanHud),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("FLAPPY G1 • POENG: $score", style = HudMonoStyle, color = CyanHud)
+                Text("Flic 1x = Flapp", style = HudMonoStyle, color = EmeraldHud)
+            }
+            Image(
+                bitmap = bmp,
+                contentDescription = "Flappy G1 brillegrafikk",
+                contentScale = ContentScale.FillWidth,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(104.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onFlapOrRestart() }
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = onFlapOrRestart,
+                    colors = ButtonDefaults.buttonColors(containerColor = CyanHud, contentColor = ObsidianBg),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                ) {
+                    Text(if (gameOver || !running) "Start Flappy G1" else "FLAPP!")
+                }
+                OutlinedButton(onClick = onTogglePause, modifier = Modifier.height(50.dp)) {
+                    Icon(if (running) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = "Pause")
+                }
+            }
+        }
+    }
+}
+

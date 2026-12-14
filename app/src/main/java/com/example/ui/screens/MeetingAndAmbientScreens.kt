@@ -28,9 +28,11 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Hearing
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.SentimentVerySatisfied
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
@@ -343,7 +345,7 @@ fun AmbientAiScreen(
                     if (ambientConfig.enabled) {
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = if (partialText.isNotBlank()) "Hører nå: «$partialText»" else if (isListening) "Lytter i bakgrunnen og sender relevante tips til brillene…" else "Starter mikrofon…",
+                            text = if (partialText.isNotBlank()) "Hører nå: «$partialText»" else if (isListening) "Lytter alltid – dropper tips, fakta & grov stand-up til brillene…" else "Starter mikrofon…",
                             style = HudMonoStyle,
                             color = EmeraldHud
                         )
@@ -387,6 +389,22 @@ fun AmbientAiScreen(
                     )
                 }
 
+                Text("PROAKTIV FREKVENS (HVOR OFTE AI DROPPER INNSPILL)", style = HudMonoStyle, color = CyanHud)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf(6, 12, 20, 35)) { sec ->
+                        FilterChip(
+                            selected = ambientConfig.suggestionCooldownSec == sec,
+                            onClick = { onUpdateConfig(ambientConfig.copy(suggestionCooldownSec = sec)) },
+                            label = { Text("${sec}s") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = EmeraldHud.copy(alpha = 0.22f),
+                                selectedLabelColor = EmeraldHud
+                            ),
+                            modifier = Modifier.testTag("ambient_cooldown_${sec}s")
+                        )
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -410,11 +428,42 @@ fun AmbientAiScreen(
                             onClick = onRequestSuggestionNow,
                             enabled = !isThinking,
                             colors = ButtonDefaults.buttonColors(containerColor = CyanHud, contentColor = ObsidianBg),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("ambient_suggest_now_button")
                         ) {
                             Icon(Icons.Default.Psychology, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Gi forslag nå")
+                            Text("Tips/Fakta/Vits nå")
+                        }
+                    }
+                    item {
+                        Button(
+                            onClick = {
+                                onAskDirectQuestion("Gi meg 1-2 overraskende, ekte og morsomme fakta om det vi nettopp snakket om (eller om et spennende hverdagstema hvis samtalen er tom).")
+                            },
+                            enabled = !isThinking,
+                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldHud, contentColor = ObsidianBg),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("ambient_drop_fakta_button")
+                        ) {
+                            Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Drop Fakta")
+                        }
+                    }
+                    item {
+                        Button(
+                            onClick = {
+                                onAskDirectQuestion("Kjør en kjapp, skikkelig morsom og litt grov norsk stand-up vits eller vennlig roast om det vi nettopp snakket om!")
+                            },
+                            enabled = !isThinking,
+                            colors = ButtonDefaults.buttonColors(containerColor = AmberHud, contentColor = ObsidianBg),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("ambient_standup_grov_button")
+                        ) {
+                            Icon(Icons.Default.SentimentVerySatisfied, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Grov Stand-up")
                         }
                     }
                     item {
@@ -424,7 +473,7 @@ fun AmbientAiScreen(
                             },
                             shape = RoundedCornerShape(12.dp)
                         ) {
-                            Text("Fortell en historie")
+                            Text("Historie")
                         }
                     }
                     item {
@@ -447,7 +496,7 @@ fun AmbientAiScreen(
                     OutlinedTextField(
                         value = directInput,
                         onValueChange = { directInput = it },
-                        placeholder = { Text("Spør Claude om hva som helst (historie, fakta, tips)…", color = SlateMuted) },
+                        placeholder = { Text("Spør om fakta, grov stand-up, historie eller tips…", color = SlateMuted) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = {

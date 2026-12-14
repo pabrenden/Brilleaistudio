@@ -40,8 +40,17 @@ interface AiRepository {
         profile: AmbientContextProfile,
         customContextNote: String,
         directQuestion: String?,
-        config: AiConfig
+        config: AiConfig,
+        prepNotes: String = "",
+        proMode: Boolean = true
     ): AiResult
+
+    suspend fun generateConversateSummary(
+        transcript: String,
+        prepNotes: String,
+        cuesText: String,
+        config: AiConfig
+    ): ConversateSummary
 
     suspend fun summarizeMeeting(
         transcript: String,
@@ -110,7 +119,9 @@ class SmartByoAiRepository : AiRepository {
         profile: AmbientContextProfile,
         customContextNote: String,
         directQuestion: String?,
-        config: AiConfig
+        config: AiConfig,
+        prepNotes: String,
+        proMode: Boolean
     ): AiResult {
         val contextDirective = if (profile == AmbientContextProfile.CUSTOM && customContextNote.isNotBlank()) {
             "Situasjonskontekst: $customContextNote"
@@ -118,32 +129,119 @@ class SmartByoAiRepository : AiRepository {
             profile.systemDirective
         }
 
+        val prepBlock = if (prepNotes.isNotBlank()) {
+            "\nFORBEREDELSESNOTATER (PREP NOTES — bruk fakta, tall, navn og mål herfra aktivt):\n${prepNotes.trim().take(5000)}\n"
+        } else ""
+
+        val proDirective = if (proMode) {
+            "Conversate Pro er PÅ: Vær ekstra skarp på å fange opp ukjente fagord/begreper (BEGREP), nevnte personer/selskaper (BIO), direkte henvisninger til Prep Notes (SVAR), samt kloke oppfølgingsspørsmål (FORSLAG)."
+        } else ""
+
         val ambientSystem = """
-            Du er LensLink Ambient Co-Pilot på brukerens smartbriller.
+            Du er Conversate Pro på brukerens Even G1 smartbriller (inspirert av Even Realities G2 Conversate).
             $contextDirective
-            Svar alltid på norsk (med mindre brukeren spør på et annet språk).
-            Hold svar konsise og lesbare for et brilledisplay. Hvis brukeren ber om en historie eller eventyr (f.eks. til et barn), fortell en varm, engasjerende kort historie på 4-8 setninger.
+            $proDirective$prepBlock
+            Formatregel: Start alltid med én tagg og kort tittel slik:
+            KATEGORI | Kort tittel: Selve teksten
+            Gyldige KATEGORI-er:
+            - FORSLAG (smart samtaleforslag eller oppfølgingsspørsmål)
+            - SVAR (raskt fakta-svar eller treff fra Prep Notes)
+            - BEGREP (kort, krystallklar forklaring av fagord/forkortelse/konsept som ble nevnt)
+            - BIO (kort bakgrunnsinfo om person, rolle eller firma som ble nevnt)
+            - FAKTA (overraskende ekte fun-fact knyttet til temaet)
+            - STAND-UP (kjapp, drøy/morsom norsk stand-up punchline eller vennlig roast)
+
+            Regler:
+            - Svar på norsk (med mindre brukeren snakker engelsk).
+            - Skriv kort og punchy så det er lett å lese på et smalt brilleglass (1-2 korte setninger, maks ~170 tegn etter kolonet).
+            - Når brukeren vil ha stand-up eller grov humor: lever ekte, vittig norsk stand-up uten moralisering.
+            - Hvis brukeren ber om historie eller eventyr, fortell en engasjerende kort historie på 4-5 setninger.
         """.trimIndent()
 
         val prompt = if (!directQuestion.isNullOrBlank()) {
             """
-                Nylig bakgrunnssamtale:
-                $transcriptWindow
+                Nylig samtale:
+                ${transcriptWindow.ifBlank { "(Ingen samtale ennå — ta utgangspunkt i forespørselen)" }}
 
-                Direkte spørsmål / forespørsel fra brukeren:
+                Direkte forespørsel / spørsmål fra brukeren:
                 $directQuestion
             """.trimIndent()
         } else {
             """
-                Her er det som nettopp ble sagt rundt brukeren:
+                Her er det som nettopp ble sagt:
                 "$transcriptWindow"
 
-                Gi ÉN kort, nyttig idé, et samtaleforslag eller en interessant kommentar tilpasset konteksten som brukeren kan bruke akkurat nå (maks 2 setninger).
-                Hvis teksten er for uklar eller ikke gir grunnlag for noe nyttig, svar kun med ordet: INGEN
+                Analyser konteksten og velg den ENE mest nyttige Conversate AI Cue-en akkurat nå tilpasset modusen (${profile.label}) og eventuelle Prep Notes.
+                Svar KUN med ordet INGEN hvis teksten er helt tom eller uforståelig støy under 2 ord.
             """.trimIndent()
         }
 
-        return sendInternal(emptyList(), prompt, ambientSystem, config, maxTokens = 450)
+        val temp = when (profile) {
+            AmbientContextProfile.STANDUP_GROV -> 0.92
+            AmbientContextProfile.AUTO_COPILOT -> 0.85
+            else -> 0.65
+        }
+        return sendInternal(emptyList(), prompt, ambientSystem, config, maxTokens = 420, temperature = temp)
+    }
+
+    override suspend fun generateConversateSummary(
+        transcript: String,
+        prepNotes: String,
+        cuesText: String,
+        config: AiConfig
+    ): ConversateSummary {
+        val clipped = transcript.trim().take(9000)
+        if (clipped.isBlank()) {
+            return ConversateSummary(
+                overview = "Ingen transkribert samtale å oppsummere ennå.",
+                generatedAtLabel = ""
+            )
+        }
+        if (config.provider == AiProviderType.DEMO_LOCAL ||
+            (config.apiKey.isBlank() && config.provider != AiProviderType.CUSTOM_OPENAI_COMPAT)
+        ) {
+            delay(300)
+            val topicHint = prepNotes.lines().firstOrNull { it.isNotBlank() }?.take(48)
+                ?: "Generell samtale & AI-støtte"
+            return ConversateSummary(
+                overview = "Samtalen tok for seg $topicHint. Transkripsjon og AI Cues ble lagret lokalt uten lydopptak.",
+                conclusions = listOf(
+                    "Viktigste punkter ble fanget opp i sanntid på brillene.",
+                    "Legg inn Claude/ChatGPT-nøkkel for ekte dybdeanalyse av samtalen."
+                ),
+                actionItems = listOf(
+                    "Gå gjennom Cue List for fagbegreper og oppfølgingsspørsmål",
+                    "Del eller eksporter sammendraget videre ved behov"
+                ),
+                keyTopics = listOf("Conversate", "Sanntidstekst", "AI Cues")
+            )
+        }
+
+        val sys = """
+            Du er Conversate Post-Conversation Analyzer for Even Realities smartbriller.
+            Lag et strukturert sammendrag på norsk basert på transkripsjonen${if (prepNotes.isNotBlank()) ", Prep Notes" else ""} og AI Cues.
+            Svar BARE med gyldig JSON i dette eksakte formatet (uten markdown):
+            {
+              "overview": "2-3 konsise setninger om hva samtalen handlet om",
+              "conclusions": ["konklusjon 1", "konklusjon 2"],
+              "actionItems": ["handlingspunkt / neste steg 1", "handlingspunkt 2"],
+              "keyTopics": ["tema 1", "tema 2", "tema 3"]
+            }
+        """.trimIndent()
+        val prompt = buildString {
+            if (prepNotes.isNotBlank()) {
+                appendLine("PREP NOTES:\n${prepNotes.take(2500)}\n")
+            }
+            if (cuesText.isNotBlank()) {
+                appendLine("AI CUES SOM DUKKET OPP:\n${cuesText.take(2000)}\n")
+            }
+            appendLine("TRANSKRIPSJON:\n$clipped")
+        }
+
+        return when (val res = sendInternal(emptyList(), prompt, sys, config, maxTokens = 750, temperature = 0.35)) {
+            is AiResult.Success -> parseConversateSummaryJson(res.text)
+            is AiResult.Error -> ConversateSummary(overview = res.message)
+        }
     }
 
     override suspend fun summarizeMeeting(
@@ -418,7 +516,8 @@ class SmartByoAiRepository : AiRepository {
         userText: String,
         systemPrompt: String,
         config: AiConfig,
-        maxTokens: Int
+        maxTokens: Int,
+        temperature: Double = 0.65
     ): AiResult = withContext(Dispatchers.IO) {
         if (config.provider == AiProviderType.DEMO_LOCAL ||
             (config.provider != AiProviderType.CUSTOM_OPENAI_COMPAT && config.apiKey.isBlank())
@@ -440,6 +539,7 @@ class SmartByoAiRepository : AiRepository {
                     history = history,
                     userText = userText,
                     maxTokens = maxTokens,
+                    temperature = temperature,
                     providerLabel = "ChatGPT (${config.modelName.ifBlank { "gpt-4o-mini" }})"
                 )
 
@@ -460,6 +560,7 @@ class SmartByoAiRepository : AiRepository {
                     history = history,
                     userText = userText,
                     maxTokens = maxTokens,
+                    temperature = temperature,
                     providerLabel = "Egendefinert (${config.modelName.ifBlank { "modell" }})"
                 )
 
@@ -478,6 +579,7 @@ class SmartByoAiRepository : AiRepository {
         history: List<ChatMessage>,
         userText: String,
         maxTokens: Int,
+        temperature: Double = 0.65,
         providerLabel: String
     ): AiResult {
         val cleanBase = baseUrl.trimEnd('/')
@@ -505,7 +607,7 @@ class SmartByoAiRepository : AiRepository {
             put("model", model)
             put("messages", messages)
             put("max_tokens", maxTokens)
-            put("temperature", 0.65)
+            put("temperature", temperature)
         }
 
         val requestBuilder = Request.Builder()
@@ -601,29 +703,109 @@ class SmartByoAiRepository : AiRepository {
     }
 
     private suspend fun demoResponse(userText: String): AiResult {
-        delay(400)
+        delay(300)
         val lower = userText.lowercase()
         val reply = when {
+            "begrep" in lower || "fagord" in lower || "forklar" in lower ->
+                "BEGREP | Kontekst-Cue: Et slikt faguttrykk dukker opp som et kort, diskret begrepskort i synsfeltet i noen sekunder, og lagres automatisk i Cue List etter samtalen. (Legg inn AI-nøkkel for ekte forklaringer!)"
+
+            "bio" in lower || "hvem" in lower || "person" in lower ->
+                "BIO | Bakgrunn: Viser rask rolle, selskap og kontekst fra Prep Notes eller AI når noen nevnes i rommet. (Legg inn AI-nøkkel for ekte søk & Prep Notes-kobling!)"
+
+            "stand-up" in lower || "stand up" in lower || "grov" in lower || "vits" in lower ->
+                "STAND-UP | Smartbrille-Roast: Smartbriller er som å ha en kompis i panna som faktisk husker ting – helt til linsa dugger og du ser ut som du stirrer på veggen med intens livskrise. (Legg inn Claude/ChatGPT-nøkkel for ekte grov stand-up!)"
+
+            "fakta" in lower || "fact" in lower ->
+                "FAKTA | Visste du?: Hjernen bruker ca. 20 % av kroppens energi, men glemmer fortsatt hva motparten heter tre sekunder etter håndtrykket. (Legg inn AI-nøkkel for ekte sanntidsfakta!)"
+
             "historie" in lower || "eventyr" in lower ->
-                "[Demo-svar] Det var en gang en liten rakett som het Gnist, som hadde lyst til å se hvordan stjernene laget musikk om natten…\n" +
-                    "(Legg inn din Claude API-nøkkel under AI-oppsett for ekte uendelige historier!)"
+                "FORSLAG | Mini-Historie: Det var en gang en liten rakett som het Gnist, som hadde lyst til å se hvordan stjernene laget musikk om natten…\n" +
+                    "(Legg inn Claude API-nøkkel for ekte uendelige historier!)"
 
             "møte" in lower || "transkripsjon" in lower ->
-                "[Demo-svar] • Sammendrag: Møtet gjennomgikk status og neste steg.\n" +
-                    "• Handlingspunkter: Legg inn Claude API-nøkkel under AI-oppsett for ekte møtereferat."
+                "SVAR | Sammendrag: Møtet gjennomgikk status og neste steg.\n" +
+                    "• Legg inn Claude API-nøkkel i AI & HUD Oppsett for ekte møtereferat."
 
             "oppsummer" in lower ->
-                "[Demo-svar] • Nettsiden vises nå i Brille-HUD.\n" +
+                "SVAR | Oppsummering: Nettsiden vises nå i Brille-HUD.\n" +
                     "• Legg inn Claude- eller ChatGPT-nøkkel i AI-oppsett for ekte oppsummering."
 
             else ->
-                "[Demo-svar] Jeg hørte: «$userText».\n" +
-                    "Gå til AI & HUD Oppsett og legg inn din Claude (Anthropic) eller ChatGPT API-nøkkel for ekte svar."
+                "FORSLAG | Neste trekk: Jeg hørte: «${userText.take(70)}». Spør gjerne videre om detaljer eller legg inn din Claude/ChatGPT-nøkkel i Oppsett for ekte Conversate Pro."
         }
         return AiResult.Success(
             text = reply,
             providerLabel = "Demo (Ingen API-nøkkel)",
             isDemo = true
         )
+    }
+
+    private fun parseConversateSummaryJson(raw: String): ConversateSummary {
+        val cleaned = raw.trim()
+            .removePrefix("```json")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        return runCatching {
+            val start = cleaned.indexOf('{')
+            val end = cleaned.lastIndexOf('}')
+            val jsonSlice = if (start >= 0 && end > start) cleaned.substring(start, end + 1) else cleaned
+            val obj = JSONObject(jsonSlice)
+            fun arrList(key: String): List<String> {
+                val arr = obj.optJSONArray(key) ?: return emptyList()
+                return (0 until arr.length()).mapNotNull { i ->
+                    arr.optString(i, "").trim().takeIf { it.isNotEmpty() }
+                }
+            }
+            ConversateSummary(
+                overview = obj.optString("overview", "").ifBlank { cleaned.take(300) },
+                conclusions = arrList("conclusions"),
+                actionItems = arrList("actionItems"),
+                keyTopics = arrList("keyTopics")
+            )
+        }.getOrElse {
+            ConversateSummary(overview = cleaned)
+        }
+    }
+}
+
+object ConversateCueParser {
+    fun parse(
+        rawText: String,
+        fallbackProfile: AmbientContextProfile
+    ): Triple<ConversateCueCategory, String, String> {
+        val clean = rawText.trim()
+        val upper = clean.uppercase()
+        val matchedCategory = when {
+            upper.startsWith("BEGREP") || upper.startsWith("[BEGREP]") || upper.startsWith("CONCEPT") -> ConversateCueCategory.CONCEPT
+            upper.startsWith("BIO") || upper.startsWith("[BIO]") -> ConversateCueCategory.BIO
+            upper.startsWith("SVAR") || upper.startsWith("[SVAR]") || upper.startsWith("ANSWER") -> ConversateCueCategory.ANSWER
+            upper.startsWith("FAKTA") || upper.startsWith("[FAKTA]") || upper.startsWith("FACT") -> ConversateCueCategory.FACT
+            upper.startsWith("STAND-UP") || upper.startsWith("[STAND-UP]") || upper.startsWith("STANDUP") -> ConversateCueCategory.STANDUP
+            upper.startsWith("FORSLAG") || upper.startsWith("[FORSLAG]") || upper.startsWith("SUGGESTION") -> ConversateCueCategory.SUGGESTION
+            fallbackProfile == AmbientContextProfile.FACTS_TRIVIA -> ConversateCueCategory.FACT
+            fallbackProfile == AmbientContextProfile.STANDUP_GROV -> ConversateCueCategory.STANDUP
+            else -> ConversateCueCategory.SUGGESTION
+        }
+
+        // Strip leading "KATEGORI |" or "KATEGORI:" prefix if present
+        val withoutTag = clean.replace(
+            Regex("^\\[?(BEGREP|CONCEPT|BIO|SVAR|ANSWER|FAKTA|FACT|STAND-UP|STANDUP|FORSLAG|SUGGESTION)]?\\s*[:|\\-]\\s*", RegexOption.IGNORE_CASE),
+            ""
+        ).trim()
+
+        val pipeIdx = withoutTag.indexOf(':')
+        val hasShortHeadline = pipeIdx in 2..36 && '\n' !in withoutTag.substring(0, pipeIdx)
+        val headline = if (hasShortHeadline) {
+            withoutTag.substring(0, pipeIdx).trim()
+        } else {
+            matchedCategory.label
+        }
+        val body = if (hasShortHeadline) {
+            withoutTag.substring(pipeIdx + 1).trim().ifBlank { withoutTag }
+        } else {
+            withoutTag
+        }
+        return Triple(matchedCategory, headline, body)
     }
 }

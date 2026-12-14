@@ -47,6 +47,28 @@ data class ChatMessage(
 )
 
 enum class AmbientContextProfile(val label: String, val hint: String, val systemDirective: String) {
+    AUTO_COPILOT(
+        label = "Auto: Tips, Fakta & Stand-up",
+        hint = "Lytter alltid og mikser samtaleforslag, sprø fakta og grov/morsom stand-up",
+        systemDirective = "Kontekst: Alltid-på AI-makker i øret/brillene. Veksle dynamisk mellom tre roller avhengig av det som nettopp ble sagt: " +
+            "(1) [FORSLAG] Et smart samtaleforslag, stikk eller oppfølgingsspørsmål, " +
+            "(2) [FAKTA] Et overraskende, ekte fakta/fun-fact om temaet, personen eller tingen som nevnes, " +
+            "(3) [STAND-UP] En kjapp, drøy/grov og skikkelig morsom norsk stand-up kommentar eller roast basert på samtalen! " +
+            "Start svaret med FORSLAG:, FAKTA: eller STAND-UP:."
+    ),
+    FACTS_TRIVIA(
+        label = "Fakta-Kompis",
+        hint = "Dropper overraskende, ekte fakta & fun-facts om det dere snakker om",
+        systemDirective = "Kontekst: Levende leksikon og fakta-kompis. Hver gang et tema, sted, produkt, person eller fenomen nevnes i samtalen, " +
+            "sleng ut 1-2 knallsterke, overraskende og ekte fakta om det (maks 2 korte setninger). Start med FAKTA:."
+    ),
+    STANDUP_GROV(
+        label = "Stand-up & Grov Humor",
+        hint = "Kjapp, ufiltrert norsk stand-up, drøye vitser, roasts og punchlines på alt du sier",
+        systemDirective = "Kontekst: Ufiltrert, skamløst morsom norsk stand-up komiker med glimt i øyet og sans for grov/drøy voksenhumor (som på Latter etter midnatt). " +
+            "Lag en sylskarp stand-up bit, drøy observasjon, frekk one-liner eller lekende roast direkte knyttet til det brukeren nettopp snakket om. " +
+            "Ikke vær kjedelig eller belærende — gå rett på punchlinen! Maks 2-3 korte setninger. Start med STAND-UP:."
+    ),
     GENERAL(
         label = "Hverdag & Alt",
         hint = "Generelle samtaler, spørsmål, fakta og hverdagshjelp",
@@ -74,12 +96,28 @@ enum class AmbientContextProfile(val label: String, val hint: String, val system
     )
 }
 
+enum class ConversateCueCategory(val badge: String, val label: String) {
+    SUGGESTION("FORSLAG", "Samtaleforslag"),
+    ANSWER("SVAR", "Svar & Referanse"),
+    CONCEPT("BEGREP", "Begrep / Fagord"),
+    BIO("BIO", "Person / Bakgrunn"),
+    FACT("FAKTA", "Fun-Fact"),
+    STANDUP("STAND-UP", "Stand-up & Humor")
+}
+
 data class AmbientConfig(
     val enabled: Boolean = false,
-    val profile: AmbientContextProfile = AmbientContextProfile.GENERAL,
+    val profile: AmbientContextProfile = AmbientContextProfile.AUTO_COPILOT,
     val customContextNote: String = "",
     val speakSuggestions: Boolean = false,
-    val suggestionCooldownSec: Int = 25
+    val suggestionCooldownSec: Int = 12,
+    val prepNotes: String = "",
+    val showLiveCaptionsOnGlasses: Boolean = true,
+    val showAiCuesOnGlasses: Boolean = true,
+    val hideGlassesDisplay: Boolean = false,
+    val liveTranslationEnabled: Boolean = false,
+    val targetLanguage: TranslatorLanguage = TranslatorLanguage.NORWEGIAN,
+    val proModeEnabled: Boolean = true
 )
 
 data class AmbientInsight(
@@ -87,7 +125,35 @@ data class AmbientInsight(
     val timeLabel: String,
     val text: String,
     val isDirectReply: Boolean,
-    val providerLabel: String
+    val providerLabel: String,
+    val category: ConversateCueCategory = ConversateCueCategory.SUGGESTION,
+    val headline: String = ""
+)
+
+data class ConversateTranscriptEntry(
+    val id: String,
+    val timeLabel: String,
+    val originalText: String,
+    val translatedText: String? = null,
+    val isStarred: Boolean = false
+)
+
+data class ConversateSummary(
+    val overview: String = "",
+    val conclusions: List<String> = emptyList(),
+    val actionItems: List<String> = emptyList(),
+    val keyTopics: List<String> = emptyList(),
+    val generatedAtLabel: String = ""
+)
+
+data class ConversateSessionRecord(
+    val id: String,
+    val title: String,
+    val dateTimeLabel: String,
+    val durationLabel: String,
+    val transcript: List<ConversateTranscriptEntry>,
+    val cues: List<AmbientInsight>,
+    val summary: ConversateSummary?
 )
 
 data class MeetingSegment(
@@ -160,6 +226,12 @@ data class FlicMapping(
     val volumeButtonsAsFlic: Boolean = false
 )
 
+data class FlicScreenHints(
+    val singleLabel: String,
+    val doubleLabel: String,
+    val holdLabel: String = "Hurtigmeny"
+)
+
 enum class HudFilterMode(val label: String) {
     STANDARD("Fullfarge"),
     HUD_CYAN("AR Cyan"),
@@ -224,7 +296,19 @@ enum class HudContentMode(val label: String) {
     MINI_APPS("Brille-Apper"),
     TELEPROMPTER("Teleprompter"),
     LIVE_CAPTIONS("Live Teksting"),
-    TV_SUBTITLES("TV-Undertekst")
+    TV_SUBTITLES("TV-Undertekst"),
+    GLANCE("Glance-Dashbord"),
+    TRANSIT("Sanntid Entur"),
+    NOTIFICATIONS("Varslinger"),
+    CALENDAR("Kalender"),
+    READER("Bok & RSS"),
+    POWER_STOCKS("Strøm & Aksjer"),
+    FITNESS("Løpe-HUD"),
+    TUNER("Stemmer & Metronom"),
+    NOISE_MONITOR("Støyvarsler"),
+    QR_TOTP("QR & 2FA"),
+    AGENT_WEBHOOK("Kode-Agent"),
+    ROAD_ALERTS("Vegvesen-Radar")
 }
 
 enum class CameraVisionMode(val label: String, val hint: String) {
@@ -259,7 +343,9 @@ enum class G1MiniApp(val title: String, val subtitle: String, val originBadge: S
     LANGUAGE_FLASHCARDS("Språktrener", "Spansk, fransk & japansk glosekort", "G2 → G1"),
     WEATHER_CRYPTO_TICKER("Vær & Krypto", "Sanntids vær + BTC/ETH i NOK", "G2 → G1"),
     HIIT_INTERVAL("Intervall-Trener", "Tabata 20s jobb / 10s pause med lyd", "G2 → G1"),
-    AI_RIDDLE_STORY("Claude Gåter", "Raske gåter & småhistorier for barn/voksne", "G1 + AI")
+    AI_RIDDLE_STORY("Claude Gåter", "Raske gåter & småhistorier for barn/voksne", "G1 + AI"),
+    CHESS_AI("Brille-Sjakk", "Spill sjakk mot AI med tale eller trykk", "G2 → G1"),
+    FLAPPY_G1("Flappy G1", "1-knapps Flic arkadespill i bølgeleder", "G1 SPILL")
 }
 
 data class FlashcardItem(
@@ -356,6 +442,210 @@ data class TvSubtitleLine(
     val sourceLabel: String,
     val timeLabel: String
 )
+
+// --- 1. Entur Sanntid ---
+data class TransitDeparture(
+    val lineCode: String,
+    val destination: String,
+    val transportMode: String,
+    val minutesUntil: Int,
+    val expectedTimeLabel: String,
+    val isRealtime: Boolean,
+    val platform: String = ""
+)
+
+data class TransitStopResult(
+    val stopId: String = "",
+    val stopName: String = "Ingen holdeplass valgt",
+    val distanceMeters: Int = 0,
+    val departures: List<TransitDeparture> = emptyList(),
+    val updatedAt: String = "",
+    val isLoading: Boolean = false,
+    val error: String? = null
+)
+
+// --- 2. Varslingsspeil & AI-svar ---
+data class NotificationFilterConfig(
+    val enabled: Boolean = true,
+    val allowSms: Boolean = true,
+    val allowMessaging: Boolean = true,
+    val allowEmail: Boolean = true,
+    val allowCalls: Boolean = true,
+    val allowOther: Boolean = false,
+    val autoPushToG1: Boolean = true
+)
+
+data class MirroredNotification(
+    val key: String,
+    val packageName: String,
+    val appLabel: String,
+    val senderTitle: String,
+    val messageText: String,
+    val timeLabel: String,
+    val timestampMs: Long,
+    val canDirectReply: Boolean = false,
+    val aiSuggestedReply: String? = null
+)
+
+// --- 3. Kalender ---
+data class CalendarEventItem(
+    val id: Long,
+    val title: String,
+    val location: String,
+    val startMs: Long,
+    val endMs: Long,
+    val timeRangeLabel: String,
+    val minutesUntilStart: Int,
+    val isAllDay: Boolean = false
+)
+
+// --- 4. Bok & RSS Nyhetsleser ---
+data class ReaderFeedPreset(
+    val id: String,
+    val title: String,
+    val url: String
+)
+
+data class RssArticleItem(
+    val title: String,
+    val summary: String,
+    val pubDate: String
+)
+
+data class ReaderState(
+    val sourceTitle: String = "Ingen bok eller feed lastet",
+    val pages: List<String> = listOf("Åpne en .EPUB / .TXT-bok eller velg NRK/VG RSS."),
+    val pageIndex: Int = 0,
+    val articles: List<RssArticleItem> = emptyList(),
+    val isLoading: Boolean = false,
+    val error: String? = null
+)
+
+// --- 5. Strømpriser & Aksjer ---
+enum class PowerPriceRegion(val code: String, val label: String) {
+    NO1("NO1", "Østlandet / Oslo"),
+    NO2("NO2", "Sørlandet"),
+    NO3("NO3", "Midt-Norge"),
+    NO4("NO4", "Nord-Norge"),
+    NO5("NO5", "Vestlandet")
+}
+
+data class PowerPriceSnapshot(
+    val region: PowerPriceRegion = PowerPriceRegion.NO1,
+    val currentOreKwh: Double? = null,
+    val nextHourOreKwh: Double? = null,
+    val minTodayOre: Double? = null,
+    val maxTodayOre: Double? = null,
+    val updatedAt: String = "",
+    val isLoading: Boolean = false,
+    val error: String? = null
+)
+
+data class StockQuoteItem(
+    val symbol: String,
+    val shortName: String,
+    val priceFormatted: String,
+    val changePercent: Double,
+    val currency: String
+)
+
+// --- 9. Løpe- & Trenings-HUD ---
+data class FitnessSessionState(
+    val active: Boolean = false,
+    val elapsedSeconds: Long = 0L,
+    val steps: Int = 0,
+    val distanceMeters: Float = 0f,
+    val paceMinPerKm: String = "--:--",
+    val speedKmh: Float = 0f,
+    val laps: List<String> = emptyList()
+)
+
+// --- 10 & 11. Stemmer, Metronom & Støyvarsler ---
+data class TunerSnapshot(
+    val listening: Boolean = false,
+    val frequencyHz: Float = 0f,
+    val noteName: String = "--",
+    val centsOffset: Int = 0,
+    val confidence: Float = 0f
+)
+
+data class MetronomeState(
+    val running: Boolean = false,
+    val bpm: Int = 100,
+    val beatsPerBar: Int = 4,
+    val currentBeat: Int = 0
+)
+
+data class NoiseMonitorSnapshot(
+    val active: Boolean = false,
+    val currentDb: Int = 0,
+    val peakDb: Int = 0,
+    val thresholdDb: Int = 68,
+    val alertTriggered: Boolean = false,
+    val lastAlertTime: String = ""
+)
+
+// --- 12. QR & 2FA TOTP ---
+data class TotpAccount(
+    val id: String,
+    val issuer: String,
+    val accountName: String,
+    val secretBase32: String,
+    val digits: Int = 6,
+    val periodSec: Int = 30
+)
+
+// --- 13. Kode-Agent Webhook ---
+data class AgentWebhookEvent(
+    val id: String,
+    val title: String,
+    val status: String,
+    val detail: String,
+    val timeLabel: String
+)
+
+// --- 14. Statens vegvesen Fotoboks-, Vegarbeid- & Fjellovergang-radar ---
+enum class RoadAlertType(val label: String, val shortBadge: String) {
+    SPEED_CAMERA("Fotoboks (ATK)", "FOTOBOKS"),
+    SECTION_CONTROL("Streknings-ATK", "SNITT-ATK"),
+    ROADWORK("Vegarbeid", "VEGARBEID"),
+    MOUNTAIN_PASS("Fjellovergang", "FJELL"),
+    SLIPPERY_ROAD("Glatt føre / Frost", "GLATT"),
+    QUEUE_INCIDENT("Kø / Hendelse", "TRAFIKK")
+}
+
+data class RoadAlertItem(
+    val id: String,
+    val type: RoadAlertType,
+    val title: String,
+    val roadName: String = "",
+    val speedLimitKmh: Int? = null,
+    val distanceMeters: Int,
+    val lat: Double,
+    val lon: Double,
+    val detail: String = "",
+    val isClosed: Boolean = false
+)
+
+data class DatexConfig(
+    val username: String = "",
+    val password: String = ""
+)
+
+data class RoadRadarState(
+    val active: Boolean = false,
+    val isLoading: Boolean = false,
+    val currentSpeedLimitKmh: Int? = null,
+    val roadTempC: Double? = null,
+    val isSlipperyRisk: Boolean = false,
+    val alerts: List<RoadAlertItem> = emptyList(),
+    val activeWarning: RoadAlertItem? = null,
+    val datexConnected: Boolean = false,
+    val lastUpdated: String = "",
+    val statusMessage: String = "Klar for NVDB Fotoboks & Veg-radar",
+    val error: String? = null
+)
+
 
 
 

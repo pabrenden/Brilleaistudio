@@ -21,26 +21,38 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.BluetoothConnected
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Directions
+import androidx.compose.material.icons.filled.DirectionsBus
+import androidx.compose.material.icons.filled.DirectionsRun
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Traffic
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Icon
@@ -48,6 +60,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,7 +107,15 @@ fun CommandMenuScreen(
     onOpenHud: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val gridState = rememberLazyGridState()
+    LaunchedEffect(focusedIndex) {
+        if (focusedIndex in destinations.indices) {
+            gridState.animateScrollToItem(focusedIndex + 3)
+        }
+    }
+
     LazyVerticalGrid(
+        state = gridState,
         columns = GridCells.Adaptive(minSize = 158.dp),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -377,14 +398,26 @@ private data class RouteVisualMeta(
 
 private fun routeVisualMeta(route: AppRoute, aiConfig: AiConfig): RouteVisualMeta {
     return when (route) {
+        AppRoute.GLANCE -> RouteVisualMeta(Icons.Default.Dashboard, EmeraldHud, "GLANCE")
+        AppRoute.TRANSIT -> RouteVisualMeta(Icons.Default.DirectionsBus, CyanHud, "ENTUR")
+        AppRoute.NOTIFICATIONS -> RouteVisualMeta(Icons.Default.Notifications, AmberHud, "VARSLER")
+        AppRoute.CALENDAR -> RouteVisualMeta(Icons.Default.CalendarMonth, EmeraldHud, "MØTER")
+        AppRoute.READER -> RouteVisualMeta(Icons.Default.MenuBook, CyanHud, "EPUB/RSS")
+        AppRoute.POWER_STOCKS -> RouteVisualMeta(Icons.Default.Bolt, AmberHud, "STRØM/KR")
+        AppRoute.FITNESS_HUD -> RouteVisualMeta(Icons.Default.DirectionsRun, EmeraldHud, "LØPING")
+        AppRoute.TUNER_METRONOME -> RouteVisualMeta(Icons.Default.MusicNote, CyanHud, "MUSIKK")
+        AppRoute.NOISE_MONITOR -> RouteVisualMeta(Icons.Default.GraphicEq, CoralAlert, "dB ALARM")
+        AppRoute.QR_TOTP -> RouteVisualMeta(Icons.Default.QrCodeScanner, EmeraldHud, "2FA / QR")
+        AppRoute.AGENT_HUB -> RouteVisualMeta(Icons.Default.Terminal, CyanHud, "WEBHOOK")
         AppRoute.CAMERA_VISION -> RouteVisualMeta(Icons.Default.CameraAlt, CyanHud, "SYN / AI")
+        AppRoute.ROAD_ALERTS -> RouteVisualMeta(Icons.Default.Traffic, AmberHud, "FOTOBOKS")
         AppRoute.NAVIGATION -> RouteVisualMeta(Icons.Default.Directions, EmeraldHud, "KART HUD")
         AppRoute.BIKE_CAR_HUD -> RouteVisualMeta(Icons.Default.Speed, EmeraldHud, "GPS FART")
         AppRoute.TRANSLATOR -> RouteVisualMeta(Icons.Default.Translate, CyanHud, "SPRÅK")
         AppRoute.STEP_GUIDE -> RouteVisualMeta(Icons.Default.Timer, AmberHud, "STEG")
         AppRoute.MEDIA_HOME -> RouteVisualMeta(Icons.Default.Home, CyanHud, "SMART")
         AppRoute.G1_MIC -> RouteVisualMeta(Icons.Default.GraphicEq, EmeraldHud, "0x0E MIC")
-        AppRoute.AMBIENT_AI -> RouteVisualMeta(Icons.Default.Hearing, CyanHud, "CO-PILOT")
+        AppRoute.AMBIENT_AI -> RouteVisualMeta(Icons.Default.Hearing, CyanHud, "G2 → G1")
         AppRoute.MEETING -> RouteVisualMeta(Icons.Default.RecordVoiceOver, AmberHud, "MØTE")
         AppRoute.MINI_APPS -> RouteVisualMeta(Icons.Default.Apps, EmeraldHud, "G1 / G2")
         AppRoute.BROWSER -> RouteVisualMeta(Icons.Default.Language, CyanHud, "WEB")

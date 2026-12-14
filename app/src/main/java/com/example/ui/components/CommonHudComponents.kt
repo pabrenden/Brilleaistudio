@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.FlicGesture
 import com.example.data.FlicMapping
+import com.example.data.FlicScreenHints
 import com.example.data.HudFilterMode
 import com.example.data.HudSettings
 import com.example.hardware.FlicLastEvent
@@ -260,6 +261,11 @@ fun GlassesHudPreviewCard(
 @Composable
 fun FlicControlDock(
     mapping: FlicMapping,
+    screenHints: FlicScreenHints = FlicScreenHints(
+        singleLabel = mapping.singleClick.label,
+        doubleLabel = mapping.doubleClick.label,
+        holdLabel = mapping.hold.label
+    ),
     lastEvent: FlicLastEvent?,
     isListeningVoice: Boolean,
     onTriggerGesture: (FlicGesture) -> Unit,
@@ -325,7 +331,7 @@ fun FlicControlDock(
             ) {
                 FlicActionPill(
                     title = "1x Trykk",
-                    subtitle = mapping.singleClick.label,
+                    subtitle = screenHints.singleLabel,
                     accent = CyanHud,
                     onClick = { onTriggerGesture(FlicGesture.SINGLE_CLICK) },
                     modifier = Modifier
@@ -334,7 +340,7 @@ fun FlicControlDock(
                 )
                 FlicActionPill(
                     title = "2x Dobbelt",
-                    subtitle = mapping.doubleClick.label,
+                    subtitle = screenHints.doubleLabel,
                     accent = EmeraldHud,
                     onClick = { onTriggerGesture(FlicGesture.DOUBLE_CLICK) },
                     modifier = Modifier
@@ -343,7 +349,7 @@ fun FlicControlDock(
                 )
                 FlicActionPill(
                     title = "Hold inne",
-                    subtitle = mapping.hold.label,
+                    subtitle = screenHints.holdLabel,
                     accent = AmberHud,
                     onClick = { onTriggerGesture(FlicGesture.HOLD) },
                     modifier = Modifier

@@ -37,7 +37,9 @@ import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -68,11 +70,15 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.data.NavigationState
+import com.example.data.RoadAlertItem
+import com.example.data.RoadAlertType
+import com.example.data.RoadRadarState
 import com.example.data.TravelMode
 import com.example.hardware.EvenG1Graphics
 import com.example.ui.theme.AmberHud
@@ -82,8 +88,11 @@ import com.example.ui.theme.EmeraldHud
 import com.example.ui.theme.HudBorder
 import com.example.ui.theme.HudMonoStyle
 import com.example.ui.theme.ObsidianCard
+import com.example.ui.theme.ObsidianElevated
 import com.example.ui.theme.SlateMuted
 import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -96,6 +105,7 @@ private enum class MapViewMode(val label: String) {
 @Composable
 fun NavigationScreen(
     navState: NavigationState,
+    radarState: RoadRadarState,
     hasLocationPermission: Boolean,
     useG1BmpGraphics: Boolean,
     onToggleG1BmpGraphics: (Boolean) -> Unit,
@@ -104,6 +114,9 @@ fun NavigationScreen(
     onSelectTravelMode: (TravelMode) -> Unit,
     onStepBack: () -> Unit,
     onStepForward: () -> Unit,
+    onToggleRadar: () -> Unit,
+    onRefreshRadar: () -> Unit,
+    onOpenFullRadar: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -116,6 +129,7 @@ fun NavigationScreen(
     ) { results ->
         if (results.values.any { it }) {
             onStartSensors()
+            onRefreshRadar()
         }
     }
 
@@ -125,17 +139,20 @@ fun NavigationScreen(
         }
     }
 
+    val alertsJson = remember(radarState.alerts) { buildRoadAlertsJson(radarState.alerts) }
+
     LaunchedEffect(
         mapMode,
         navState.currentLat,
         navState.currentLon,
         navState.destLat,
         navState.destLon,
-        navState.routeGeoJsonCoords
+        navState.routeGeoJsonCoords,
+        alertsJson
     ) {
         if (mapMode == MapViewMode.OSM_WEB) {
             mapWebView?.evaluateJavascript(
-                "if(window.updateMap){ window.updateMap(${navState.currentLat}, ${navState.currentLon}, ${navState.destLat ?: "null"}, ${navState.destLon ?: "null"}, ${navState.routeGeoJsonCoords}); }",
+                "if(window.updateMap){ window.updateMap(${navState.currentLat}, ${navState.currentLon}, ${navState.destLat ?: "null"}, ${navState.destLon ?: "null"}, ${navState.routeGeoJsonCoords}, $alertsJson); }",
                 null
             )
         }
@@ -231,6 +248,18 @@ fun NavigationScreen(
 
             item {
                 FilterChip(
+                    selected = radarState.active,
+                    onClick = onToggleRadar,
+                    label = { Text(if (radarState.active) "Veg-Radar PÅ" else "Veg-Radar AV") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = AmberHud.copy(alpha = 0.22f),
+                        selectedLabelColor = AmberHud
+                    )
+                )
+            }
+
+            item {
+                FilterChip(
                     selected = useG1BmpGraphics,
                     onClick = { onToggleG1BmpGraphics(!useG1BmpGraphics) },
                     label = { Text(if (useG1BmpGraphics) "G1 Pil-Grafikk" else "G1 Tekst") },
@@ -272,14 +301,19 @@ fun NavigationScreen(
             }
         }
 
-        // G1 Waveguide Graphic HUD Preview (576x136 BMP Arrow Display)
+        // G1 Waveguide Graphic HUD Preview (576x136 BMP Arrow + Radar Display)
         val currentStep = navState.steps.getOrNull(navState.currentStepIndex)
+        val nearestRoadAlert = radarState.activeWarning ?: radarState.alerts.firstOrNull()
         val g1Bitmap = remember(
             currentStep,
             navState.currentStepIndex,
             navState.steps.size,
             navState.headingDegrees.toInt() / 5,
-            navState.destinationName
+            navState.speedKmh.toInt(),
+            navState.destinationName,
+            radarState.currentSpeedLimitKmh,
+            nearestRoadAlert,
+            radarState.isSlipperyRisk
         ) {
             EvenG1Graphics.renderNavigationBmp(
                 arrowSymbol = currentStep?.arrowSymbol ?: "↑",
@@ -288,14 +322,26 @@ fun NavigationScreen(
                 stepIndex = navState.currentStepIndex,
                 totalSteps = navState.steps.size.coerceAtLeast(1),
                 headingDeg = navState.headingDegrees,
-                destinationName = navState.destinationName.ifBlank { "Klar" }
+                destinationName = navState.destinationName.ifBlank { "Klar" },
+                speedKmh = navState.speedKmh.toInt(),
+                speedLimitKmh = radarState.currentSpeedLimitKmh,
+                nearestAlertBadge = nearestRoadAlert?.type?.shortBadge,
+                nearestAlertDistMeters = nearestRoadAlert?.distanceMeters,
+                isSlipperyRisk = radarState.isSlipperyRisk
             ).asImageBitmap()
         }
 
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = Color(0xFF020408),
-            border = BorderStroke(1.5.dp, if (navState.isNavigating) EmeraldHud else CyanHud.copy(alpha = 0.55f)),
+            border = BorderStroke(
+                1.5.dp,
+                when {
+                    radarState.activeWarning != null -> AmberHud
+                    navState.isNavigating -> EmeraldHud
+                    else -> CyanHud.copy(alpha = 0.55f)
+                }
+            ),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -308,7 +354,7 @@ fun NavigationScreen(
                         Icon(Icons.Default.Explore, contentDescription = null, tint = CyanHud, modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "G1 BRILLE-HUD (576×136) • ${navState.headingDegrees.toInt()}°",
+                            text = "G1 BRILLE-HUD • ${navState.speedKmh.toInt()} km/t • ${navState.headingDegrees.toInt()}°",
                             style = HudMonoStyle,
                             color = CyanHud
                         )
@@ -330,13 +376,89 @@ fun NavigationScreen(
 
                 Image(
                     bitmap = g1Bitmap,
-                    contentDescription = "Grafisk G1 navigasjonspil for briller",
+                    contentDescription = "Grafisk G1 navigasjonspil og fotoboksvarsel for briller",
                     contentScale = ContentScale.FillWidth,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(86.dp)
                         .clip(RoundedCornerShape(10.dp))
                 )
+            }
+        }
+
+        // Compact Vegvesen-Radar + Speed Limit strip inside same view
+        Surface(
+            onClick = onOpenFullRadar,
+            shape = RoundedCornerShape(14.dp),
+            color = ObsidianCard,
+            border = BorderStroke(
+                1.dp,
+                if (radarState.activeWarning != null) AmberHud.copy(alpha = 0.8f) else HudBorder
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("nav_integrated_radar_strip")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = ObsidianElevated,
+                    border = BorderStroke(1.5.dp, if (radarState.currentSpeedLimitKmh != null) AmberHud else SlateMuted)
+                ) {
+                    Text(
+                        text = radarState.currentSpeedLimitKmh?.let { "$it" } ?: "--",
+                        style = HudMonoStyle,
+                        fontWeight = FontWeight.Bold,
+                        color = if (radarState.currentSpeedLimitKmh != null) AmberHud else SlateMuted,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    val alertHeadline = when {
+                        nearestRoadAlert != null -> {
+                            val d = if (nearestRoadAlert.distanceMeters < 1000) "${nearestRoadAlert.distanceMeters} m"
+                            else String.format(Locale.US, "%.1f km", nearestRoadAlert.distanceMeters / 1000f)
+                            "${nearestRoadAlert.type.shortBadge} om $d • ${nearestRoadAlert.title}"
+                        }
+                        radarState.error != null -> radarState.error
+                        else -> radarState.statusMessage
+                    }
+                    Text(
+                        text = alertHeadline,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (radarState.activeWarning != null) AmberHud else MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val tempInfo = radarState.roadTempC?.let { String.format(Locale.US, "%.1f°C", it) } ?: "--°C"
+                    val slipperyInfo = if (radarState.isSlipperyRisk) " • ❄ GLATT FØRE" else ""
+                    Text(
+                        text = "Temp $tempInfo$slipperyInfo • Trykk for alle varsler / DATEX",
+                        style = HudMonoStyle,
+                        color = if (radarState.isSlipperyRisk) CoralAlert else SlateMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                IconButton(
+                    onClick = onRefreshRadar,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    if (radarState.isLoading) {
+                        CircularProgressIndicator(color = CyanHud, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                    } else {
+                        Icon(Icons.Default.Refresh, contentDescription = "Oppdater Vegvesen-radar", tint = CyanHud, modifier = Modifier.size(18.dp))
+                    }
+                }
             }
         }
 
@@ -378,6 +500,7 @@ fun NavigationScreen(
             if (mapMode == MapViewMode.VECTOR_RADAR) {
                 NativeRouteRadarMap(
                     navState = navState,
+                    roadAlerts = radarState.alerts,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
@@ -395,7 +518,7 @@ fun NavigationScreen(
                             webViewClient = object : WebViewClient() {
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     view?.evaluateJavascript(
-                                        "if(window.updateMap){ window.updateMap(${navState.currentLat}, ${navState.currentLon}, ${navState.destLat ?: "null"}, ${navState.destLon ?: "null"}, ${navState.routeGeoJsonCoords}); }",
+                                        "if(window.updateMap){ window.updateMap(${navState.currentLat}, ${navState.currentLon}, ${navState.destLat ?: "null"}, ${navState.destLon ?: "null"}, ${navState.routeGeoJsonCoords}, $alertsJson); }",
                                         null
                                     )
                                 }
@@ -420,6 +543,7 @@ fun NavigationScreen(
 @Composable
 private fun NativeRouteRadarMap(
     navState: NavigationState,
+    roadAlerts: List<RoadAlertItem>,
     modifier: Modifier = Modifier
 ) {
     val routePoints = remember(navState.routeGeoJsonCoords) {
@@ -514,6 +638,26 @@ private fun NativeRouteRadarMap(
                 drawCircle(EmeraldHud, radius = 10f, center = dPt)
             }
 
+            // Draw nearby road alerts (Fotoboks, Vegarbeid, Fjellovergang, Glatt) inside map bounds
+            roadAlerts.take(15).forEach { alert ->
+                val nx = ((alert.lon - minLon) / lonSpan).toFloat()
+                val ny = (1f - ((alert.lat - minLat) / latSpan).toFloat())
+                if (nx in -0.05f..1.05f && ny in -0.05f..1.05f) {
+                    val aPt = Offset(
+                        pad + nx.coerceIn(0f, 1f) * (w - pad * 2f),
+                        pad + ny.coerceIn(0f, 1f) * (h - pad * 2f)
+                    )
+                    val pinColor = when (alert.type) {
+                        RoadAlertType.SPEED_CAMERA, RoadAlertType.SECTION_CONTROL -> AmberHud
+                        RoadAlertType.SLIPPERY_ROAD -> CyanHud
+                        else -> CoralAlert
+                    }
+                    drawCircle(pinColor.copy(alpha = 0.24f), radius = 15f, center = aPt)
+                    drawCircle(pinColor, radius = 6.5f, center = aPt)
+                    drawCircle(Color.White, radius = 2.2f, center = aPt)
+                }
+            }
+
             // Current GPS + Compass heading cone
             val uPt = if (routePoints.isEmpty()) Offset(w / 2f, h / 2f) else toScreen(navState.currentLat, navState.currentLon)
             val rad = Math.toRadians((navState.headingDegrees - 90f).toDouble())
@@ -547,7 +691,7 @@ private fun NativeRouteRadarMap(
                         text = if (navState.isNavigating) {
                             "${navState.destinationName} • ${String.format("%.1f km", navState.totalDistanceMeters / 1000.0)}"
                         } else {
-                            if (navState.hasGpsLock) "GPS Klar • Søk mål over" else "Radar Klar • Søk mål over"
+                            if (navState.hasGpsLock) "GPS Klar • ${roadAlerts.size} vegvarsler" else "Radar Klar • ${roadAlerts.size} vegvarsler"
                         },
                         style = HudMonoStyle,
                         color = CyanHud
@@ -572,6 +716,24 @@ private fun parseGeoJsonLonLat(rawJson: String): List<Pair<Double, Double>> {
     }.getOrDefault(emptyList())
 }
 
+private fun buildRoadAlertsJson(alerts: List<RoadAlertItem>): String {
+    val arr = JSONArray()
+    alerts.take(35).forEach { a ->
+        val obj = JSONObject()
+        obj.put("lat", a.lat)
+        obj.put("lon", a.lon)
+        obj.put("title", a.title)
+        obj.put("badge", a.type.shortBadge)
+        obj.put("color", when (a.type) {
+            RoadAlertType.SPEED_CAMERA, RoadAlertType.SECTION_CONTROL -> "#FFB300"
+            RoadAlertType.SLIPPERY_ROAD -> "#00E5FF"
+            else -> "#FF5252"
+        })
+        arr.put(obj)
+    }
+    return arr.toString()
+}
+
 private fun buildLeafletHtml(lat: Double, lon: Double): String = """
 <!DOCTYPE html>
 <html>
@@ -594,7 +756,8 @@ private fun buildLeafletHtml(lat: Double, lon: Double): String = """
     var userMarker = L.circleMarker([$lat, $lon], { radius: 8, color: '#00E5FF', fillColor: '#00E5FF', fillOpacity: 0.9 }).addTo(map);
     var destMarker = null;
     var routeLine = null;
-    window.updateMap = function(uLat, uLon, dLat, dLon, coords) {
+    var alertLayer = L.layerGroup().addTo(map);
+    window.updateMap = function(uLat, uLon, dLat, dLon, coords, alerts) {
       userMarker.setLatLng([uLat, uLon]);
       if (dLat !== null && dLon !== null) {
         if (!destMarker) {
@@ -610,6 +773,17 @@ private fun buildLeafletHtml(lat: Double, lon: Double): String = """
         map.fitBounds(routeLine.getBounds(), { padding: [30, 30] });
       } else {
         map.setView([uLat, uLon], 14);
+      }
+      alertLayer.clearLayers();
+      if (alerts && alerts.length) {
+        alerts.forEach(function(a) {
+          L.circleMarker([a.lat, a.lon], {
+            radius: 7,
+            color: a.color || '#FFB300',
+            fillColor: a.color || '#FFB300',
+            fillOpacity: 0.9
+          }).bindPopup('<b>' + a.badge + '</b><br/>' + a.title).addTo(alertLayer);
+        });
       }
     };
   }

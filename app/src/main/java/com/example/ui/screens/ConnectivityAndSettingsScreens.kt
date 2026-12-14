@@ -157,6 +157,31 @@ fun FlicHubScreen(
             }
         }
 
+        // Universal 1-Button Flic Quick-Guide Card
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = ObsidianElevated,
+            border = BorderStroke(1.2.dp, CyanHud.copy(alpha = 0.6f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("1-KNAPPS KONTROLL OVER HELE APPEN", style = HudMonoStyle, color = CyanHud)
+                Text(
+                    "Med standardoppsett (Neste / Aktiver / Hurtigmeny) styrer én Flic-knapp hele telefonen og brillene:",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text("• 1x Trykk: Bla til neste valg / side / steg / tips", style = HudMonoStyle, color = CyanHud)
+                Text("• 2x Dobbelt: Åpne valgt / Start-Stopp / Les høyt", style = HudMonoStyle, color = EmeraldHud)
+                Text("• Hold inne: Åpner organisert 2-nivå Hurtigmeny (5 kategorier + Tilbake til Meny)", style = HudMonoStyle, color = AmberHud)
+                Text(
+                    "Se alltid Flic-linjen nederst på skjermen for hva 1x, 2x og Hold gjør i funksjonen du er inne i.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SlateMuted
+                )
+            }
+        }
+
         // Flic App "Send Intent" Copyable Setup Guide
         Surface(
             shape = RoundedCornerShape(20.dp),

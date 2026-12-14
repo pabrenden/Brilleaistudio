@@ -1,47 +1,85 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Context
+import android.net.Uri
+import android.os.BatteryManager
 import android.view.KeyEvent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.AgentWebhookEvent
 import com.example.data.AiConfig
 import com.example.data.AiRepository
 import com.example.data.AiResult
 import com.example.data.AmbientConfig
+import com.example.data.AmbientContextProfile
 import com.example.data.AmbientInsight
 import com.example.data.AppPreferences
 import com.example.data.BrowserBookmark
+import com.example.data.CalendarEventItem
 import com.example.data.CameraVisionMode
 import com.example.data.ChatMessage
+import com.example.data.ConversateCueCategory
+import com.example.data.ConversateCueParser
+import com.example.data.ConversateSessionRecord
+import com.example.data.ConversateSummary
+import com.example.data.ConversateTranscriptEntry
+import com.example.data.DatexConfig
 import com.example.data.DetectedFaceInfo
 import com.example.data.DiscoveredDevice
+import com.example.data.FitnessSessionState
 import com.example.data.FlicAction
 import com.example.data.FlicGesture
 import com.example.data.FlicMapping
+import com.example.data.FlicScreenHints
 import com.example.data.G1ChecklistItem
 import com.example.data.HudContentMode
 import com.example.data.HudSettings
 import com.example.data.MeetingSegment
+import com.example.data.MetronomeState
+import com.example.data.MirroredNotification
+import com.example.data.NoiseMonitorSnapshot
+import com.example.data.NotificationFilterConfig
+import com.example.data.PowerPriceRegion
+import com.example.data.PowerPriceSnapshot
+import com.example.data.ReaderFeedPreset
+import com.example.data.ReaderState
+import com.example.data.RoadAlertItem
+import com.example.data.RoadAlertType
+import com.example.data.RoadRadarState
+import com.example.data.RssArticleItem
 import com.example.data.SavedFaceProfile
 import com.example.data.SmartByoAiRepository
 import com.example.data.SmartHomeConfig
 import com.example.data.SmartHomeScene
 import com.example.data.SrtCue
 import com.example.data.StepGuide
+import com.example.data.StockQuoteItem
 import com.example.data.TeleprompterScript
+import com.example.data.TotpAccount
+import com.example.data.TransitStopResult
 import com.example.data.TranslationEntry
 import com.example.data.TranslatorLanguage
 import com.example.data.TravelMode
+import com.example.data.TunerSnapshot
 import com.example.data.TvSubtitleLine
 import com.example.data.TvSubtitleMode
+import com.example.hardware.AudioAndFitnessEngine
 import com.example.hardware.BleDeviceHub
+import com.example.hardware.EpubAndCalendarHelper
 import com.example.hardware.EvenG1Graphics
+import com.example.hardware.EvenG1MoreGraphics
+import com.example.hardware.EvenG1Protocol
 import com.example.hardware.FlicBridge
 import com.example.hardware.GlassesPresentationManager
 import com.example.hardware.HudProjectionPayload
 import com.example.hardware.MediaSmartHomeController
 import com.example.hardware.NavigationManager
+import com.example.hardware.NotificationRelayBus
+import com.example.hardware.RoadAlertsEngine
 import com.example.hardware.SrtParser
+import com.example.hardware.TotpGenerator
+import com.example.hardware.TransitAndMarketApi
 import com.example.hardware.TvSenderBus
 import com.example.hardware.TvSubtitleNetworkHub
 import com.example.hardware.VoiceEngine
@@ -66,19 +104,31 @@ import java.util.Locale
 
 enum class AppRoute(val route: String, val title: String, val subtitle: String) {
     MENU("menu", "Kommandosenter", "Flic-styrt hovedmeny"),
+    GLANCE("glance", "Glance Dashbord", "Klokke, vær, strøm, batteri & neste avtale"),
+    TRANSIT("transit", "Buss, Tog & Trikk", "Entur sanntidsavganger rett i brillene"),
+    NOTIFICATIONS("notifications", "Varsler & AI-Svar", "SMS, chat & anrop speilet + hurtigsvar"),
+    CALENDAR("calendar", "Kalender-HUD", "Neste møte & nedtelling på brilleglasset"),
+    READER("reader", "Bok & RSS-Leser", "Les EPUB-bøker og NRK/VG med Flic"),
+    POWER_STOCKS("powerstocks", "Strøm & Aksjer", "Norske strømpriser (NO1–NO5) og børs"),
+    FITNESS_HUD("fitness", "Løpe- & Trenings-HUD", "Skritt, distanse, fart, tid & runder"),
+    TUNER_METRONOME("tuner", "Stemmer & Metronom", "Gitarstemmer + visuell beat-indikator"),
+    NOISE_MONITOR("noisemonitor", "Støy- & Babymonitor", "Desibelmåler som blinker i brillene"),
+    QR_TOTP("qrtotp", "QR & 2FA-Koder", "Skann QR og vis 6-sifret engangskode"),
+    AGENT_HUB("agenthub", "Claude / Agent-HUD", "Motta status-webhooks fra PC/kode-agent"),
     CAMERA_VISION("camera", "Kamera-Syn & AI", "Se omgivelser, les tekst & ansikt i briller"),
+    ROAD_ALERTS("roadalerts", "Vegvesen-Radar", "Fotoboks (NVDB), vegarbeid, glatt føre & fjell"),
     NAVIGATION("navigation", "Brille-Kart & Veiviser", "Grafiske piler i brillene + Vektorkart"),
     BIKE_CAR_HUD("speedhud", "Bil / Sykkel HUD", "Live GPS-fart, tripp, kompass & vær i briller"),
     TRANSLATOR("translator", "Live Oversetter", "Sanntids tale-oversettelse i brilleglasset"),
     STEP_GUIDE("stepguide", "Steg-Assistent", "Håndfri oppskrift & mekke-guide med timer"),
     MEDIA_HOME("mediahome", "Media & Smart-Hjem", "Spotify/volum og Home Assistant fra brillene"),
     G1_MIC("g1mic", "G1-Mikrofon & Liste", "G1 LC3-mikrofon (0x0E) & AI-sjekkliste"),
-    AMBIENT_AI("ambient", "Alltid-på AI Co-Pilot", "Lytter, gir forslag og svarer med Claude"),
+    AMBIENT_AI("ambient", "Conversate AI (G2→G1)", "Live tekst, AI Cues, Prep Notes & Sammendrag"),
     MEETING("meeting", "Møtetranskribering", "Live referat, bokmerker og AI-sammendrag"),
-    MINI_APPS("miniapps", "Brille-Apper (G1/G2)", "Spill, timer, språkkort, vær & krypto"),
+    MINI_APPS("miniapps", "Brille-Apper (G1/G2)", "Sjakk, Flappy, spill, timer, vær & krypto"),
     BROWSER("browser", "Brille-Nettleser", "Vis nettsider rett i brillene"),
     AI("ai", "Tale-AI", "Snakk med Claude, ChatGPT eller egen AI"),
-    HUD("hud", "Brille-HUD", "Sanntidsspeil og bølgeleder-visning"),
+    HUD("hud", "Brille-HUD", "Sanntidsspeil, lysstyrke, Silent & Head-Up"),
     TELEPROMPTER("teleprompter", "Teleprompter", "Håndfri teksting styrt av Flic"),
     CAPTIONS("captions", "Live Teksting", "Sanntids tale-til-tekst i brillene"),
     TV_SUBTITLES("tvsubtitles", "TV-Undertekst", "Android TV, TV-lyd og SRT rett i brillene"),
@@ -102,6 +152,13 @@ sealed interface AiUiState {
     data class Error(val message: String) : AiUiState
 }
 
+data class GlassesQuickMenuItem(
+    val title: String,
+    val targetRoute: AppRoute? = null,
+    val categoryId: String? = null,
+    val actionTag: String? = null
+)
+
 class LensLinkViewModel(application: Application) : AndroidViewModel(application) {
 
     val prefs = AppPreferences(application)
@@ -113,6 +170,7 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
     val navigationManager = NavigationManager(application)
     val mediaController = MediaSmartHomeController(application)
     val tvSubtitleHub = TvSubtitleNetworkHub(application)
+    val audioFitnessEngine = AudioAndFitnessEngine(application, viewModelScope)
 
     val aiConfig: StateFlow<AiConfig> = prefs.aiConfigFlow.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), AiConfig()
@@ -140,6 +198,24 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
     )
     val tvTargetIp: StateFlow<String> = prefs.tvTargetIpFlow.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), ""
+    )
+    val notificationFilter: StateFlow<NotificationFilterConfig> = prefs.notificationFilterFlow.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), NotificationFilterConfig()
+    )
+    val powerRegion: StateFlow<PowerPriceRegion> = prefs.powerRegionFlow.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), PowerPriceRegion.NO1
+    )
+    val stockSymbols: StateFlow<List<String>> = prefs.stockSymbolsFlow.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), listOf("EQNR.OL", "DNB.OL", "AAPL", "USDNOK=X")
+    )
+    val totpAccounts: StateFlow<List<TotpAccount>> = prefs.totpAccountsFlow.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
+    )
+    val datexConfig: StateFlow<DatexConfig> = prefs.datexConfigFlow.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), DatexConfig()
+    )
+    val conversateSessions: StateFlow<List<ConversateSessionRecord>> = prefs.conversateSessionsFlow.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
     )
 
     private val _currentRoute = MutableStateFlow(AppRoute.MENU)
@@ -215,7 +291,7 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
     private val _meetingSummarizing = MutableStateFlow(false)
     val meetingSummarizing: StateFlow<Boolean> = _meetingSummarizing.asStateFlow()
 
-    // Proactive Ambient AI Co-Pilot
+    // Proactive Ambient AI Co-Pilot / Even G2 Conversate Pro
     private val _ambientTranscriptBuffer = MutableStateFlow<List<String>>(emptyList())
     val ambientTranscriptBuffer: StateFlow<List<String>> = _ambientTranscriptBuffer.asStateFlow()
 
@@ -225,6 +301,24 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
     private val _ambientThinking = MutableStateFlow(false)
     val ambientThinking: StateFlow<Boolean> = _ambientThinking.asStateFlow()
 
+    private val _conversateEntries = MutableStateFlow<List<ConversateTranscriptEntry>>(emptyList())
+    val conversateEntries: StateFlow<List<ConversateTranscriptEntry>> = _conversateEntries.asStateFlow()
+
+    private val _conversateSummary = MutableStateFlow<ConversateSummary?>(null)
+    val conversateSummary: StateFlow<ConversateSummary?> = _conversateSummary.asStateFlow()
+
+    private val _conversateSummarizing = MutableStateFlow(false)
+    val conversateSummarizing: StateFlow<Boolean> = _conversateSummarizing.asStateFlow()
+
+    private val _conversateElapsedSec = MutableStateFlow(0)
+    val conversateElapsedSec: StateFlow<Int> = _conversateElapsedSec.asStateFlow()
+
+    private val _activeConversateCue = MutableStateFlow<AmbientInsight?>(null)
+    val activeConversateCue: StateFlow<AmbientInsight?> = _activeConversateCue.asStateFlow()
+
+    private var conversateTimerJob: Job? = null
+    private var conversateCueFadeJob: Job? = null
+    private var lastConversatePartialPushMs = 0L
     private var lastAmbientSuggestionTimeMs = 0L
     private var lastAnalyzedBufferSize = 0
 
@@ -243,6 +337,18 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
 
     private val _glassesMenuIndex = MutableStateFlow(0)
     val glassesMenuIndex: StateFlow<Int> = _glassesMenuIndex.asStateFlow()
+
+    private val _activeQuickCategory = MutableStateFlow<String?>(null)
+    val activeQuickCategory: StateFlow<String?> = _activeQuickCategory.asStateFlow()
+
+    private var lastG1AiTouchMs = 0L
+    private var lastVoiceWasFromG1 = false
+    private var resumeAmbientAfterVoiceAi = false
+    private var aiPageAutoJob: Job? = null
+    private var aiGlassesPages: List<String> = emptyList()
+    private var aiGlassesPageIdx: Int = 0
+    private var aiGlassesTag: String = "TALE-AI"
+    private var aiGlassesTitle: String = "Svar"
 
     // Camera Vision
     val savedFaceProfiles: StateFlow<List<SavedFaceProfile>> = prefs.faceProfilesFlow.stateIn(
@@ -356,23 +462,118 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
 
     private var srtJob: Job? = null
 
-    val glassesMenuItems = listOf(
-        AppRoute.TV_SUBTITLES to "TV-Undertekst",
-        AppRoute.CAMERA_VISION to "Kamera-Syn & AI",
-        AppRoute.NAVIGATION to "Veiviser & Piler",
-        AppRoute.BIKE_CAR_HUD to "Bil / Sykkel HUD",
-        AppRoute.TRANSLATOR to "Live Oversetter",
-        AppRoute.STEP_GUIDE to "Steg-Assistent",
-        AppRoute.MEDIA_HOME to "Media & Smart-Hjem",
-        AppRoute.G1_MIC to "G1-Mic & Liste",
-        AppRoute.AI to "Tale-AI (Claude)",
-        AppRoute.AMBIENT_AI to "Alltid-på Co-Pilot",
-        AppRoute.MEETING to "Møtereferat",
-        AppRoute.MINI_APPS to "Brille-Apper (G1/G2)",
-        AppRoute.BROWSER to "Brille-Nettleser",
-        AppRoute.TELEPROMPTER to "Teleprompter",
-        AppRoute.CAPTIONS to "Live Teksting"
+    // --- Extended 13 Features State ---
+    private val _phoneBatteryPct = MutableStateFlow(readPhoneBatteryPct())
+    val phoneBatteryPct: StateFlow<Int> = _phoneBatteryPct.asStateFlow()
+
+    private val _transitState = MutableStateFlow(TransitStopResult())
+    val transitState: StateFlow<TransitStopResult> = _transitState.asStateFlow()
+
+    private val _calendarEvents = MutableStateFlow<List<CalendarEventItem>>(emptyList())
+    val calendarEvents: StateFlow<List<CalendarEventItem>> = _calendarEvents.asStateFlow()
+
+    private val _readerState = MutableStateFlow(ReaderState())
+    val readerState: StateFlow<ReaderState> = _readerState.asStateFlow()
+
+    private val _powerSnapshot = MutableStateFlow(PowerPriceSnapshot())
+    val powerSnapshot: StateFlow<PowerPriceSnapshot> = _powerSnapshot.asStateFlow()
+
+    private val _stockQuotes = MutableStateFlow<List<StockQuoteItem>>(emptyList())
+    val stockQuotes: StateFlow<List<StockQuoteItem>> = _stockQuotes.asStateFlow()
+
+    private val _stocksLoading = MutableStateFlow(false)
+    val stocksLoading: StateFlow<Boolean> = _stocksLoading.asStateFlow()
+
+    private val _stocksError = MutableStateFlow<String?>(null)
+    val stocksError: StateFlow<String?> = _stocksError.asStateFlow()
+
+    private val _selectedTotpIndex = MutableStateFlow(0)
+    val selectedTotpIndex: StateFlow<Int> = _selectedTotpIndex.asStateFlow()
+
+    private val _lastScannedQr = MutableStateFlow("")
+    val lastScannedQr: StateFlow<String> = _lastScannedQr.asStateFlow()
+
+    private val _agentEvents = MutableStateFlow<List<AgentWebhookEvent>>(emptyList())
+    val agentEvents: StateFlow<List<AgentWebhookEvent>> = _agentEvents.asStateFlow()
+
+    // --- 14. Vegvesen-Radar (Fotoboks / DATEX / Glatt føre) ---
+    private val _roadRadarState = MutableStateFlow(RoadRadarState())
+    val roadRadarState: StateFlow<RoadRadarState> = _roadRadarState.asStateFlow()
+    private var lastRoadFetchLat: Double? = null
+    private var lastRoadFetchLon: Double? = null
+    private var lastRoadFetchMs: Long = 0L
+    private var userPausedRoadRadar: Boolean = false
+    private val alertedRoadIdsMs = HashMap<String, Long>()
+
+    private val rootQuickMenuItems = listOf(
+        GlassesQuickMenuItem("⌂ Tilbake til Hovedmeny", targetRoute = AppRoute.MENU),
+        GlassesQuickMenuItem("🎙 Snakk med Tale-AI", actionTag = "VOICE_AI"),
+        GlassesQuickMenuItem("🎭 Conversate AI (G2→G1)", targetRoute = AppRoute.AMBIENT_AI),
+        GlassesQuickMenuItem("🚗 Kjøring, Kart & Veg-Radar ›", categoryId = "DRIVE"),
+        GlassesQuickMenuItem("🧠 AI, Oversetter & Tekst ›", categoryId = "AI_MEDIA"),
+        GlassesQuickMenuItem("📋 Hverdag, Varsler & Hjem ›", categoryId = "DAILY"),
+        GlassesQuickMenuItem("🏃 Trening, Verktøy & Spill ›", categoryId = "TOOLS"),
+        GlassesQuickMenuItem("⚙ Briller, Flic & Oppsett ›", categoryId = "SYSTEM")
     )
+
+    private val quickCategoryItems: Map<String, Pair<String, List<GlassesQuickMenuItem>>> = mapOf(
+        "DRIVE" to ("Kjøring, Kart & Radar" to listOf(
+            GlassesQuickMenuItem("← Tilbake til kategorier", categoryId = "ROOT"),
+            GlassesQuickMenuItem("Brille-Kart & Veiviser", targetRoute = AppRoute.NAVIGATION),
+            GlassesQuickMenuItem("Bil / Sykkel HUD", targetRoute = AppRoute.BIKE_CAR_HUD),
+            GlassesQuickMenuItem("Vegvesen-Radar (Fotoboks)", targetRoute = AppRoute.ROAD_ALERTS),
+            GlassesQuickMenuItem("Buss, Tog & Trikk (Entur)", targetRoute = AppRoute.TRANSIT)
+        )),
+        "AI_MEDIA" to ("AI, Oversetter & Tekst" to listOf(
+            GlassesQuickMenuItem("← Tilbake til kategorier", categoryId = "ROOT"),
+            GlassesQuickMenuItem("Tale-AI (Claude / ChatGPT)", targetRoute = AppRoute.AI),
+            GlassesQuickMenuItem("Conversate AI (G2→G1)", targetRoute = AppRoute.AMBIENT_AI),
+            GlassesQuickMenuItem("Kamera-Syn & AI", targetRoute = AppRoute.CAMERA_VISION),
+            GlassesQuickMenuItem("Live Oversetter", targetRoute = AppRoute.TRANSLATOR),
+            GlassesQuickMenuItem("Møtetranskribering", targetRoute = AppRoute.MEETING),
+            GlassesQuickMenuItem("Live Teksting", targetRoute = AppRoute.CAPTIONS),
+            GlassesQuickMenuItem("TV-Undertekst", targetRoute = AppRoute.TV_SUBTITLES)
+        )),
+        "DAILY" to ("Hverdag, Varsler & Hjem" to listOf(
+            GlassesQuickMenuItem("← Tilbake til kategorier", categoryId = "ROOT"),
+            GlassesQuickMenuItem("Glance Dashbord", targetRoute = AppRoute.GLANCE),
+            GlassesQuickMenuItem("Varsler & AI-Svar", targetRoute = AppRoute.NOTIFICATIONS),
+            GlassesQuickMenuItem("Kalender-HUD", targetRoute = AppRoute.CALENDAR),
+            GlassesQuickMenuItem("Bok & RSS-Leser", targetRoute = AppRoute.READER),
+            GlassesQuickMenuItem("Strømpriser & Aksjer", targetRoute = AppRoute.POWER_STOCKS),
+            GlassesQuickMenuItem("Media & Smart-Hjem", targetRoute = AppRoute.MEDIA_HOME),
+            GlassesQuickMenuItem("G1-Mikrofon & Sjekkliste", targetRoute = AppRoute.G1_MIC),
+            GlassesQuickMenuItem("Steg-Assistent", targetRoute = AppRoute.STEP_GUIDE)
+        )),
+        "TOOLS" to ("Trening, Verktøy & Spill" to listOf(
+            GlassesQuickMenuItem("← Tilbake til kategorier", categoryId = "ROOT"),
+            GlassesQuickMenuItem("Løpe- & Trenings-HUD", targetRoute = AppRoute.FITNESS_HUD),
+            GlassesQuickMenuItem("Stemmer & Metronom", targetRoute = AppRoute.TUNER_METRONOME),
+            GlassesQuickMenuItem("Støy- & Babymonitor", targetRoute = AppRoute.NOISE_MONITOR),
+            GlassesQuickMenuItem("QR & 2FA-Koder", targetRoute = AppRoute.QR_TOTP),
+            GlassesQuickMenuItem("Kode-Agent HUD", targetRoute = AppRoute.AGENT_HUB),
+            GlassesQuickMenuItem("Teleprompter", targetRoute = AppRoute.TELEPROMPTER),
+            GlassesQuickMenuItem("Brille-Apper & Spill", targetRoute = AppRoute.MINI_APPS),
+            GlassesQuickMenuItem("Brille-Nettleser", targetRoute = AppRoute.BROWSER)
+        )),
+        "SYSTEM" to ("Briller, Flic & Oppsett" to listOf(
+            GlassesQuickMenuItem("← Tilbake til kategorier", categoryId = "ROOT"),
+            GlassesQuickMenuItem("Brille-HUD & Lysstyrke", targetRoute = AppRoute.HUD),
+            GlassesQuickMenuItem("Briller & Bluetooth", targetRoute = AppRoute.DEVICES),
+            GlassesQuickMenuItem("Flic-Kontroller", targetRoute = AppRoute.FLIC),
+            GlassesQuickMenuItem("AI & HUD Oppsett", targetRoute = AppRoute.SETTINGS)
+        ))
+    )
+
+    fun currentQuickMenuItems(): List<GlassesQuickMenuItem> {
+        val cat = _activeQuickCategory.value
+        return if (cat == null) rootQuickMenuItems else quickCategoryItems[cat]?.second ?: rootQuickMenuItems
+    }
+
+    fun currentQuickMenuTitle(): String {
+        val cat = _activeQuickCategory.value
+        return if (cat == null) "FLIC HURTIGMENY" else quickCategoryItems[cat]?.first ?: "FLIC HURTIGMENY"
+    }
 
     val miniApps = MiniAppsController(
         scope = viewModelScope,
@@ -390,8 +591,20 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
     private val secFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
 
     val menuDestinations = listOf(
+        AppRoute.GLANCE,
+        AppRoute.TRANSIT,
+        AppRoute.NOTIFICATIONS,
+        AppRoute.CALENDAR,
+        AppRoute.READER,
+        AppRoute.POWER_STOCKS,
+        AppRoute.FITNESS_HUD,
+        AppRoute.TUNER_METRONOME,
+        AppRoute.NOISE_MONITOR,
+        AppRoute.QR_TOTP,
+        AppRoute.AGENT_HUB,
         AppRoute.TV_SUBTITLES,
         AppRoute.CAMERA_VISION,
+        AppRoute.ROAD_ALERTS,
         AppRoute.NAVIGATION,
         AppRoute.BIKE_CAR_HUD,
         AppRoute.TRANSLATOR,
@@ -443,7 +656,15 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
                             handleCycleNext()
                         }
                     }
-                    0x17 -> toggleVoiceAiListening()
+                    0x17 -> {
+                        val now = System.currentTimeMillis()
+                        if (now - lastG1AiTouchMs > 900L) {
+                            lastG1AiTouchMs = now
+                            startVoiceAiFromGlassesTemple()
+                        }
+                    }
+                    // 0x18 is sent by G1 firmware on left-temple release; let active SpeechRecognizer finish cleanly
+                    0x18 -> Unit
                 }
             }
         }
@@ -483,6 +704,17 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
         }
 
         viewModelScope.launch {
+            navigationManager.state
+                .map { Triple(it.currentLat, it.currentLon, it.speedKmh.toInt()) }
+                .distinctUntilChanged()
+                .collect { (lat, lon, _) ->
+                    if (_roadRadarState.value.active && lat != 0.0 && lon != 0.0) {
+                        onRoadRadarLocationUpdated(lat, lon)
+                    }
+                }
+        }
+
+        viewModelScope.launch {
             combine(_hudProjection, hudSettings) { payload, settings -> payload to settings }
                 .collect { (payload, settings) ->
                     presentationManager.updateProjection(payload, settings)
@@ -502,8 +734,46 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
         }
 
         viewModelScope.launch {
+            prefs.notificationFilterFlow.collect { cfg ->
+                NotificationRelayBus.updateFilterConfig(cfg)
+            }
+        }
+
+        viewModelScope.launch {
+            NotificationRelayBus.latestIncoming.collect { item ->
+                val cfg = notificationFilter.value
+                if (cfg.autoPushToG1 && !bleHub.g1Status.value.silentMode) {
+                    pushNotificationToG1(item)
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            tvSubtitleHub.incomingAgentEvents.collect { evt ->
+                val item = AgentWebhookEvent(
+                    id = "ag_${System.currentTimeMillis()}",
+                    title = evt.title,
+                    status = evt.status,
+                    detail = evt.detail,
+                    timeLabel = secFormat.format(Date())
+                )
+                _agentEvents.value = (listOf(item) + _agentEvents.value).take(25)
+                pushHudPayload(HudContentMode.AGENT_WEBHOOK, "${item.title} [${item.status}]", item.detail)
+                if (!bleHub.g1Status.value.silentMode) {
+                    sendG1CardOrText(item.status.uppercase(), item.title, item.detail)
+                }
+                showBanner("Agent: ${item.title} (${item.status})")
+            }
+        }
+
+        if (EpubAndCalendarHelper.hasCalendarPermission(getApplication())) {
+            refreshCalendarEvents(pushToG1 = false)
+        }
+
+        viewModelScope.launch {
             while (isActive) {
                 refreshHudStatusClock()
+                _phoneBatteryPct.value = readPhoneBatteryPct()
                 delay(15_000L)
             }
         }
@@ -513,14 +783,62 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
         _glassesMenuOpen.value = false
         _currentRoute.value = route
         when (route) {
+            AppRoute.GLANCE -> refreshGlanceDashboard()
+            AppRoute.TRANSIT -> {
+                if (_transitState.value.departures.isEmpty()) refreshEnturTransit("")
+                else syncTransitToHud()
+            }
+            AppRoute.NOTIFICATIONS -> {
+                val latest = NotificationRelayBus.notifications.value.firstOrNull()
+                if (latest != null) pushNotificationToG1(latest)
+                else pushHudPayload(HudContentMode.NOTIFICATIONS, "Varslingsspeil", "Venter på varsler…")
+            }
+            AppRoute.CALENDAR -> {
+                if (EpubAndCalendarHelper.hasCalendarPermission(getApplication())) {
+                    refreshCalendarEvents(pushToG1 = true)
+                } else {
+                    pushHudPayload(HudContentMode.CALENDAR, "Kalender-HUD", "Gi kalendertilgang for neste avtale")
+                }
+            }
+            AppRoute.READER -> syncReaderToHud()
+            AppRoute.POWER_STOCKS -> {
+                if (_powerSnapshot.value.currentOreKwh == null) refreshPowerAndStocks()
+                else syncPowerStocksToHud()
+            }
+            AppRoute.FITNESS_HUD -> syncFitnessToHud(audioFitnessEngine.fitness.value)
+            AppRoute.TUNER_METRONOME -> syncTunerMetronomeToHud()
+            AppRoute.NOISE_MONITOR -> syncNoiseMonitorToHud(audioFitnessEngine.noise.value, false)
+            AppRoute.QR_TOTP -> syncTotpToHud()
+            AppRoute.AGENT_HUB -> {
+                if (!tvSubtitleHub.serverState.value.isServerRunning) {
+                    tvSubtitleHub.startServer()
+                }
+                val latest = _agentEvents.value.firstOrNull()
+                if (latest != null) {
+                    pushHudPayload(HudContentMode.AGENT_WEBHOOK, "${latest.title} [${latest.status}]", latest.detail)
+                    sendG1CardOrText(latest.status, latest.title, latest.detail)
+                } else {
+                    pushHudPayload(HudContentMode.AGENT_WEBHOOK, "Kode-Agent Webhook", "Klar på port 8765")
+                }
+            }
             AppRoute.CAMERA_VISION -> pushHudPayload(
                 HudContentMode.CAMERA_VISION,
                 "Kamera-Syn • ${_cameraMode.value.label}",
                 _cameraResultText.value
             )
-            AppRoute.NAVIGATION -> syncNavigationToGlasses()
+            AppRoute.ROAD_ALERTS -> {
+                navigationManager.startSensorsAndGps()
+                if (_roadRadarState.value.alerts.isEmpty()) refreshRoadAlerts(pushWarningToG1 = true)
+                else syncRoadRadarToHud()
+            }
+            AppRoute.NAVIGATION -> {
+                navigationManager.startSensorsAndGps()
+                maybeAutoStartRoadRadar()
+                syncNavigationToGlasses()
+            }
             AppRoute.BIKE_CAR_HUD -> {
                 navigationManager.startSensorsAndGps()
+                maybeAutoStartRoadRadar()
                 syncSpeedDashboardToGlasses()
             }
             AppRoute.TRANSLATOR -> syncTranslatorToHud()
@@ -532,8 +850,9 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
             AppRoute.G1_MIC -> syncChecklistToHud()
             AppRoute.AMBIENT_AI -> {
                 val latest = _ambientInsights.value.lastOrNull()?.text
-                    ?: "Alltid-på Co-Pilot klar (${_ambientConfig.value.profile.label})."
-                pushHudPayload(HudContentMode.AMBIENT_COPILOT, "Co-Pilot • ${_ambientConfig.value.profile.label}", latest)
+                    ?: "Conversate Pro klar (${_ambientConfig.value.profile.label})."
+                pushHudPayload(HudContentMode.AMBIENT_COPILOT, "Conversate • ${_ambientConfig.value.profile.label}", latest)
+                if (_ambientConfig.value.enabled) renderConversateGlassesHud()
             }
             AppRoute.MEETING -> {
                 val latest = _meetingSegments.value.lastOrNull()?.text
@@ -573,38 +892,86 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
 
     fun toggleGlassesMenu() {
         val next = !_glassesMenuOpen.value
-        _glassesMenuOpen.value = next
         if (next) {
+            _activeQuickCategory.value = null
+            _glassesMenuIndex.value = 0
+            _glassesMenuOpen.value = true
             renderGlassesMenu()
-            showBanner("Brille-Meny åpnet i HUD")
+            showBanner("Hurtigmeny åpnet (1x: Bla • 2x: Velg • Hold: Lukk)")
         } else {
-            navigateTo(_currentRoute.value)
-            showBanner("Brille-Meny lukket")
+            if (_activeQuickCategory.value != null) {
+                _activeQuickCategory.value = null
+                _glassesMenuIndex.value = 0
+                renderGlassesMenu()
+                showBanner("Tilbake til kategorier")
+            } else {
+                _glassesMenuOpen.value = false
+                navigateTo(_currentRoute.value)
+                showBanner("Hurtigmeny lukket")
+            }
         }
     }
 
+    fun closeGlassesMenuCompletely() {
+        _glassesMenuOpen.value = false
+        _activeQuickCategory.value = null
+        _glassesMenuIndex.value = 0
+    }
+
     fun moveGlassesMenu(delta: Int) {
-        val nextIdx = (_glassesMenuIndex.value + delta + glassesMenuItems.size) % glassesMenuItems.size
+        val items = currentQuickMenuItems()
+        if (items.isEmpty()) return
+        val nextIdx = (_glassesMenuIndex.value + delta + items.size) % items.size
         _glassesMenuIndex.value = nextIdx
         renderGlassesMenu()
     }
 
     fun selectGlassesMenuItem() {
-        val (targetRoute, label) = glassesMenuItems.getOrElse(_glassesMenuIndex.value) {
-            AppRoute.NAVIGATION to "Veiviser"
+        val items = currentQuickMenuItems()
+        val chosen = items.getOrNull(_glassesMenuIndex.value) ?: return
+        when {
+            chosen.categoryId == "ROOT" -> {
+                _activeQuickCategory.value = null
+                _glassesMenuIndex.value = 0
+                renderGlassesMenu()
+            }
+            chosen.categoryId != null -> {
+                _activeQuickCategory.value = chosen.categoryId
+                _glassesMenuIndex.value = 1.coerceAtMost(currentQuickMenuItems().lastIndex)
+                renderGlassesMenu()
+            }
+            chosen.actionTag == "VOICE_AI" -> {
+                closeGlassesMenuCompletely()
+                navigateTo(AppRoute.AI)
+                toggleVoiceAiListening()
+            }
+            chosen.targetRoute != null -> {
+                closeGlassesMenuCompletely()
+                navigateTo(chosen.targetRoute)
+                showBanner("Åpnet ${chosen.title}")
+            }
         }
-        _glassesMenuOpen.value = false
-        navigateTo(targetRoute)
-        showBanner("Åpnet $label fra brillene")
+    }
+
+    fun selectQuickMenuIndex(index: Int) {
+        val items = currentQuickMenuItems()
+        if (index !in items.indices) return
+        _glassesMenuIndex.value = index
+        selectGlassesMenuItem()
     }
 
     private fun renderGlassesMenu() {
-        val idx = _glassesMenuIndex.value
-        val labels = glassesMenuItems.map { it.second }
+        val items = currentQuickMenuItems()
+        val idx = _glassesMenuIndex.value.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+        val labels = items.map { it.title }
         val hudLines = labels.mapIndexed { i, title ->
             if (i == idx) "▶ $title" else "  $title"
         }.joinToString("\n")
-        pushHudPayload(HudContentMode.DASHBOARD, "BRILLE-MENY (1x Flytt • 2x Åpne)", hudLines)
+        pushHudPayload(
+            HudContentMode.DASHBOARD,
+            "${currentQuickMenuTitle()} (1x Bla • 2x Velg)",
+            hudLines
+        )
 
         if (hudSettings.value.useG1BmpGraphics) {
             val bmp = EvenG1Graphics.renderGlassesMenuBmp(labels, idx)
@@ -615,7 +982,7 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
                 val actual = windowStart + off
                 if (actual == idx) "▶ $name" else "  $name"
             }.joinToString("\n")
-            bleHub.sendHudTextToG1("MENY:\n$slice")
+            bleHub.sendHudTextToG1("${currentQuickMenuTitle()}:\n$slice")
         }
     }
 
@@ -646,20 +1013,87 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
         runFlicAction(action)
     }
 
+    fun getFlicHintsForCurrentState(
+        route: AppRoute = _currentRoute.value,
+        menuOpen: Boolean = _glassesMenuOpen.value,
+        quickCategory: String? = _activeQuickCategory.value,
+        mapping: FlicMapping = flicMapping.value
+    ): FlicScreenHints {
+        if (menuOpen) {
+            return FlicScreenHints(
+                singleLabel = "Neste valg",
+                doubleLabel = "Åpne valgt",
+                holdLabel = if (quickCategory != null) "Tilbake" else "Lukk meny"
+            )
+        }
+        if (mapping.singleClick != FlicAction.CYCLE_NEXT ||
+            mapping.doubleClick != FlicAction.SELECT_ACTIVATE ||
+            mapping.hold != FlicAction.OPEN_GLASSES_MENU
+        ) {
+            return FlicScreenHints(
+                singleLabel = mapping.singleClick.label,
+                doubleLabel = mapping.doubleClick.label,
+                holdLabel = mapping.hold.label
+            )
+        }
+        return when (route) {
+            AppRoute.MENU -> FlicScreenHints("Neste kort", "Åpne valgt", "Hurtigmeny")
+            AppRoute.GLANCE -> FlicScreenHints("Oppdater Glance", "Les alt høyt", "Hurtigmeny")
+            AppRoute.AI -> FlicScreenHints(
+                if (aiGlassesPages.size > 1) "Neste side / Snakk" else "Snakk med AI",
+                "Les svar høyt",
+                "Hurtigmeny"
+            )
+            AppRoute.AMBIENT_AI -> FlicScreenHints(
+                "AI Cue / Begrep nå",
+                if (_ambientConfig.value.enabled) "Avslutt & Oppsummer" else "Start Conversate",
+                "Hurtigmeny"
+            )
+            AppRoute.NAVIGATION -> FlicScreenHints("Neste steg", "Les høyt", "Hurtigmeny")
+            AppRoute.BIKE_CAR_HUD -> FlicScreenHints("Synk HUD", "Nullstill tripp", "Hurtigmeny")
+            AppRoute.ROAD_ALERTS -> FlicScreenHints("Oppdater radar", "Radar På/Av", "Hurtigmeny")
+            AppRoute.CAMERA_VISION -> FlicScreenHints("Ta bilde / Syn", "Bytt modus", "Hurtigmeny")
+            AppRoute.TRANSIT -> FlicScreenHints("Oppdater Entur", "Les avgang", "Hurtigmeny")
+            AppRoute.NOTIFICATIONS -> FlicScreenHints("AI hurtigsvar", "Send svar", "Hurtigmeny")
+            AppRoute.CALENDAR -> FlicScreenHints("Oppdater møter", "Les møte", "Hurtigmeny")
+            AppRoute.READER -> FlicScreenHints("Neste side", "Forrige side", "Hurtigmeny")
+            AppRoute.POWER_STOCKS -> FlicScreenHints("Oppdater priser", "Bytt region", "Hurtigmeny")
+            AppRoute.FITNESS_HUD -> FlicScreenHints("Ny runde (Lap)", "Start/Pause", "Hurtigmeny")
+            AppRoute.TUNER_METRONOME -> FlicScreenHints("Metronom På/Av", "Stemmer På/Av", "Hurtigmeny")
+            AppRoute.NOISE_MONITOR -> FlicScreenHints("Øk dB-grense", "Start/Stopp", "Hurtigmeny")
+            AppRoute.QR_TOTP -> FlicScreenHints("Neste 2FA", "Synk til G1", "Hurtigmeny")
+            AppRoute.AGENT_HUB -> FlicScreenHints("Send test", "Server På/Av", "Hurtigmeny")
+            AppRoute.TRANSLATOR -> FlicScreenHints("Les høyt", "Start/Pause lytte", "Hurtigmeny")
+            AppRoute.STEP_GUIDE -> FlicScreenHints("Neste steg", "Timer / Les", "Hurtigmeny")
+            AppRoute.MEDIA_HOME -> FlicScreenHints("Neste scene", "Kjør scene/Play", "Hurtigmeny")
+            AppRoute.G1_MIC -> FlicScreenHints("Kryss av punkt", "Dikter punkt", "Hurtigmeny")
+            AppRoute.MEETING -> FlicScreenHints("Stjernemerk ★", "Opptak På/Av", "Hurtigmeny")
+            AppRoute.MINI_APPS -> FlicScreenHints("Hopp / Handling", "Pause / Neste", "Hurtigmeny")
+            AppRoute.BROWSER -> FlicScreenHints("Neste side", "Oppsummer AI", "Hurtigmeny")
+            AppRoute.TELEPROMPTER -> FlicScreenHints("Neste blokk", "Play/Pause", "Hurtigmeny")
+            AppRoute.CAPTIONS -> FlicScreenHints("Les siste høyt", "Teksting På/Av", "Hurtigmeny")
+            AppRoute.TV_SUBTITLES -> FlicScreenHints("Start/Pause TV", "Synk / Server", "Hurtigmeny")
+            AppRoute.HUD -> FlicScreenHints("Speilvend HUD", "Les HUD høyt", "Hurtigmeny")
+            AppRoute.DEVICES -> FlicScreenHints("Skann BLE", "Auto-koble", "Hurtigmeny")
+            AppRoute.FLIC -> FlicScreenHints("Test neste", "Tilbake til meny", "Hurtigmeny")
+            AppRoute.SETTINGS -> FlicScreenHints("Bytt BMP/Tekst", "Inverter glass", "Hurtigmeny")
+        }
+    }
+
     fun runFlicAction(action: FlicAction) {
         when (action) {
             FlicAction.CYCLE_NEXT -> handleCycleNext()
             FlicAction.SELECT_ACTIVATE -> handleSelectActivate()
             FlicAction.OPEN_GLASSES_MENU -> toggleGlassesMenu()
             FlicAction.TALK_TO_AI -> {
-                _glassesMenuOpen.value = false
+                closeGlassesMenuCompletely()
                 if (_currentRoute.value != AppRoute.AI && _currentRoute.value != AppRoute.AMBIENT_AI) {
                     navigateTo(AppRoute.AI)
                 }
                 toggleVoiceAiListening()
             }
             FlicAction.GO_BACK_MENU -> {
-                _glassesMenuOpen.value = false
+                closeGlassesMenuCompletely()
                 navigateTo(AppRoute.MENU)
             }
             FlicAction.NEXT_BOOKMARK -> cycleBookmarkAndOpen()
@@ -732,7 +1166,7 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
                     showBanner("Stjernemerket siste møtepunkt ★")
                 }
             }
-            AppRoute.AMBIENT_AI -> requestAmbientSuggestionNow()
+            AppRoute.AMBIENT_AI -> requestAmbientSuggestionNow(forceEvenIfEmpty = true)
             AppRoute.BROWSER -> {
                 _browserCommands.tryEmit(BrowserCommand.ScrollDown)
                 val pages = _browserReaderPages.value
@@ -750,11 +1184,35 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
             }
             AppRoute.TELEPROMPTER -> stepTeleprompter(1)
             AppRoute.AI -> {
-                val lastAi = _messages.value.lastOrNull { !it.isUser }?.text.orEmpty()
-                if (lastAi.isNotBlank()) {
-                    voiceEngine.speak(lastAi, aiConfig.value.speechLocaleTag)
+                if (aiGlassesPages.size > 1 && aiGlassesPageIdx + 1 < aiGlassesPages.size) {
+                    stepAiGlassesPage(1)
+                } else {
+                    toggleVoiceAiListening()
                 }
             }
+            AppRoute.GLANCE -> refreshGlanceDashboard()
+            AppRoute.TRANSIT -> refreshEnturTransit("")
+            AppRoute.NOTIFICATIONS -> {
+                val latest = NotificationRelayBus.notifications.value.firstOrNull()
+                if (latest != null) generateNotificationAiReply(latest)
+            }
+            AppRoute.CALENDAR -> refreshCalendarEvents(pushToG1 = true)
+            AppRoute.READER -> stepReaderPage(1)
+            AppRoute.POWER_STOCKS -> refreshPowerAndStocks()
+            AppRoute.FITNESS_HUD -> recordFitnessLap()
+            AppRoute.TUNER_METRONOME -> toggleMetronome(playClick = true)
+            AppRoute.NOISE_MONITOR -> {
+                val cur = audioFitnessEngine.noise.value.thresholdDb
+                val next = if (cur >= 85) 55 else cur + 5
+                setNoiseThreshold(next)
+                showBanner("Støygrense satt til $next dB")
+            }
+            AppRoute.QR_TOTP -> {
+                val list = totpAccounts.value
+                if (list.isNotEmpty()) selectTotpAccount((_selectedTotpIndex.value + 1) % list.size)
+            }
+            AppRoute.AGENT_HUB -> sendTestAgentWebhook()
+            AppRoute.ROAD_ALERTS -> refreshRoadAlerts(pushWarningToG1 = true)
             AppRoute.TV_SUBTITLES -> {
                 when (_tvMode.value) {
                     TvSubtitleMode.SRT_PLAYER -> toggleSrtPlayback()
@@ -762,9 +1220,21 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
                     TvSubtitleMode.PHONE_RECEIVER -> toggleTvAudioListening()
                 }
             }
-            else -> {
-                _focusedMenuIndex.value = (_focusedMenuIndex.value + 1) % menuDestinations.size
-                navigateTo(AppRoute.MENU)
+            AppRoute.CAPTIONS -> {
+                val last = _captionHistory.value.lastOrNull()
+                if (!last.isNullOrBlank()) voiceEngine.speak(last, aiConfig.value.speechLocaleTag)
+                else toggleLiveCaptions()
+            }
+            AppRoute.HUD -> runFlicAction(FlicAction.TOGGLE_HUD_MIRROR)
+            AppRoute.DEVICES -> {
+                if (bleHub.isScanning.value) bleHub.stopScan() else bleHub.startScan()
+                showBanner(if (bleHub.isScanning.value) "BLE-skann aktivert" else "Stoppet skann")
+            }
+            AppRoute.FLIC -> showBanner("Hold Flic inne for å åpne Hurtigmenyen fra hvor som helst!")
+            AppRoute.SETTINGS -> {
+                val nextBmp = !hudSettings.value.useG1BmpGraphics
+                saveHudSettings(hudSettings.value.copy(useG1BmpGraphics = nextBmp))
+                showBanner(if (nextBmp) "G1 Grafikk-HUD (BMP) aktivert" else "G1 Ren Tekst-modus aktivert")
             }
         }
     }
@@ -779,6 +1249,46 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
                 val target = menuDestinations.getOrElse(_focusedMenuIndex.value) { AppRoute.BROWSER }
                 navigateTo(target)
             }
+            AppRoute.GLANCE -> {
+                val msg = _hudProjection.value.bodyText
+                voiceEngine.speak(msg, aiConfig.value.speechLocaleTag)
+            }
+            AppRoute.TRANSIT -> {
+                val first = _transitState.value.departures.firstOrNull()
+                if (first != null) {
+                    voiceEngine.speak(
+                        "Neste er ${first.lineCode} mot ${first.destination} om ${first.minutesUntil} minutter",
+                        aiConfig.value.speechLocaleTag
+                    )
+                }
+            }
+            AppRoute.NOTIFICATIONS -> {
+                val latest = NotificationRelayBus.notifications.value.firstOrNull()
+                val reply = latest?.aiSuggestedReply
+                if (latest != null && !reply.isNullOrBlank()) {
+                    sendNotificationReply(latest.key, reply)
+                }
+            }
+            AppRoute.CALENDAR -> {
+                val next = _calendarEvents.value.firstOrNull()
+                if (next != null) {
+                    voiceEngine.speak("Neste avtale: ${next.title} ${next.timeRangeLabel}", aiConfig.value.speechLocaleTag)
+                }
+            }
+            AppRoute.READER -> stepReaderPage(-1)
+            AppRoute.POWER_STOCKS -> {
+                val idx = (powerRegion.value.ordinal + 1) % PowerPriceRegion.entries.size
+                selectPowerRegion(PowerPriceRegion.entries[idx])
+            }
+            AppRoute.FITNESS_HUD -> toggleFitnessSession()
+            AppRoute.TUNER_METRONOME -> toggleGuitarTuner()
+            AppRoute.NOISE_MONITOR -> toggleNoiseMonitor()
+            AppRoute.QR_TOTP -> syncTotpToHud()
+            AppRoute.AGENT_HUB -> {
+                if (!tvSubtitleHub.serverState.value.isServerRunning) tvSubtitleHub.startServer()
+                else tvSubtitleHub.stopServer()
+            }
+            AppRoute.ROAD_ALERTS -> toggleRoadRadar()
             AppRoute.CAMERA_VISION -> {
                 val modes = CameraVisionMode.entries
                 val next = modes[(_cameraMode.value.ordinal + 1) % modes.size]
@@ -804,7 +1314,14 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
             AppRoute.MEETING -> toggleMeetingRecording()
             AppRoute.AMBIENT_AI -> toggleAmbientEnabled()
             AppRoute.BROWSER -> _browserCommands.tryEmit(BrowserCommand.ExtractTextForSummary)
-            AppRoute.AI -> toggleVoiceAiListening()
+            AppRoute.AI -> {
+                val lastAi = _messages.value.lastOrNull { !it.isUser }?.text.orEmpty()
+                if (lastAi.isNotBlank()) {
+                    voiceEngine.speak(lastAi, aiConfig.value.speechLocaleTag)
+                } else {
+                    toggleVoiceAiListening()
+                }
+            }
             AppRoute.TELEPROMPTER -> toggleTeleprompterPlay()
             AppRoute.CAPTIONS -> toggleLiveCaptions()
             AppRoute.TV_SUBTITLES -> {
@@ -814,7 +1331,17 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
                     TvSubtitleMode.PHONE_RECEIVER -> toggleTvWifiServer()
                 }
             }
-            else -> navigateTo(AppRoute.MENU)
+            AppRoute.HUD -> runFlicAction(FlicAction.READ_HUD_ALOUD)
+            AppRoute.DEVICES -> {
+                bleHub.autoConnectBondedDevices()
+                showBanner("Auto-kobler kjente G1 / Flic-enheter…")
+            }
+            AppRoute.FLIC -> navigateTo(AppRoute.MENU)
+            AppRoute.SETTINGS -> {
+                val nextInv = !hudSettings.value.invertG1Bmp
+                saveHudSettings(hudSettings.value.copy(invertG1Bmp = nextInv))
+                showBanner(if (nextInv) "Invertert glass (grønn tekst)" else "Standard polaritet")
+            }
         }
     }
 
@@ -836,9 +1363,17 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
 
     fun syncNavigationToGlasses() {
         val (title, body) = navigationManager.formatGlassesHudStep()
-        pushHudPayload(HudContentMode.NAVIGATION, title, body)
         val st = navigationManager.state.value
         val step = st.steps.getOrNull(st.currentStepIndex)
+        val radar = _roadRadarState.value
+        val nearestAlert = radar.activeWarning ?: radar.alerts.firstOrNull()
+        val radarTag = nearestAlert?.let {
+            val d = if (it.distanceMeters < 1000) "${it.distanceMeters}m" else String.format(Locale.US, "%.1fkm", it.distanceMeters / 1000f)
+            " • ${it.type.shortBadge} $d"
+        }.orEmpty()
+        val limitTag = radar.currentSpeedLimitKmh?.let { " • Grense $it" }.orEmpty()
+        pushHudPayload(HudContentMode.NAVIGATION, "$title$limitTag", "$body$radarTag")
+
         if (hudSettings.value.useG1BmpGraphics) {
             val bmp = EvenG1Graphics.renderNavigationBmp(
                 arrowSymbol = step?.arrowSymbol ?: "↑",
@@ -847,11 +1382,16 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
                 stepIndex = st.currentStepIndex,
                 totalSteps = st.steps.size.coerceAtLeast(1),
                 headingDeg = st.headingDegrees,
-                destinationName = st.destinationName.ifBlank { "Klar" }
+                destinationName = st.destinationName.ifBlank { "Klar" },
+                speedKmh = st.speedKmh.toInt(),
+                speedLimitKmh = radar.currentSpeedLimitKmh,
+                nearestAlertBadge = nearestAlert?.type?.shortBadge,
+                nearestAlertDistMeters = nearestAlert?.distanceMeters,
+                isSlipperyRisk = radar.isSlipperyRisk
             )
             bleHub.sendHudBmpToG1(EvenG1Graphics.encodeTo1BitBmp(bmp, hudSettings.value.invertG1Bmp))
         } else {
-            bleHub.sendHudTextToG1("$title\n$body")
+            bleHub.sendHudTextToG1("$title$limitTag\n$body$radarTag")
         }
     }
 
@@ -1036,25 +1576,156 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
         _meetingSummary.value = null
     }
 
-    // --- Always-Listening Ambient AI Co-Pilot ---
+    // --- Always-Listening Ambient AI Co-Pilot / Even G2 Conversate Pro ---
     fun toggleAmbientEnabled() {
         val next = !_ambientConfig.value.enabled
         _ambientConfig.value = _ambientConfig.value.copy(enabled = next)
         if (next) {
             stopOtherMicModes(exceptAmbient = true)
+            startConversateTimer()
             startAmbientListenLoop()
-            showBanner("Alltid-på AI Co-Pilot aktivert")
+            val banner = "Conversate Pro aktiv (${_ambientConfig.value.profile.label})"
+            showBanner(banner)
+            renderConversateGlassesHud(
+                overrideCaption = "Conversate aktiv — snakk naturlig…"
+            )
         } else {
+            resumeAmbientAfterVoiceAi = false
+            conversateTimerJob?.cancel()
             voiceEngine.stopListening()
-            showBanner("Alltid-på AI Co-Pilot pauset")
+            if (_conversateEntries.value.isNotEmpty() && _conversateSummary.value == null) {
+                generateConversateSummaryNow(saveSession = true)
+                showBanner("Conversate avsluttet — lager AI-sammendrag…")
+            } else {
+                showBanner("Conversate pauset")
+            }
+        }
+    }
+
+    private fun startConversateTimer() {
+        conversateTimerJob?.cancel()
+        conversateTimerJob = viewModelScope.launch {
+            while (isActive && _ambientConfig.value.enabled) {
+                delay(1000L)
+                _conversateElapsedSec.value += 1
+            }
         }
     }
 
     fun updateAmbientConfig(config: AmbientConfig) {
         val keepEnabled = _ambientConfig.value.enabled
-        _ambientConfig.value = config.copy(enabled = keepEnabled)
+        val updated = config.copy(enabled = keepEnabled)
+        _ambientConfig.value = updated
         viewModelScope.launch {
-            prefs.saveAmbientConfig(config)
+            prefs.saveAmbientConfig(updated)
+        }
+        if (keepEnabled) {
+            if (updated.hideGlassesDisplay) {
+                bleHub.clearG1Display()
+            } else {
+                renderConversateGlassesHud()
+            }
+        }
+    }
+
+    fun toggleConversateEntryStar(entryId: String) {
+        _conversateEntries.value = _conversateEntries.value.map {
+            if (it.id == entryId) it.copy(isStarred = !it.isStarred) else it
+        }
+    }
+
+    fun startNewConversateSession() {
+        _ambientTranscriptBuffer.value = emptyList()
+        _ambientInsights.value = emptyList()
+        _conversateEntries.value = emptyList()
+        _conversateSummary.value = null
+        _activeConversateCue.value = null
+        _conversateElapsedSec.value = 0
+        lastAnalyzedBufferSize = 0
+        showBanner("Ny Conversate-sesjon klar")
+        if (_ambientConfig.value.enabled) {
+            renderConversateGlassesHud(overrideCaption = "Ny sesjon startet…")
+        }
+    }
+
+    fun loadSavedConversateSession(session: ConversateSessionRecord) {
+        if (_ambientConfig.value.enabled) {
+            _ambientConfig.value = _ambientConfig.value.copy(enabled = false)
+            conversateTimerJob?.cancel()
+            voiceEngine.stopListening()
+        }
+        _conversateEntries.value = session.transcript
+        _ambientTranscriptBuffer.value = session.transcript.map { it.originalText }.takeLast(14)
+        _ambientInsights.value = session.cues
+        _conversateSummary.value = session.summary
+        _activeConversateCue.value = session.cues.lastOrNull()
+        showBanner("Åpnet sesjon: ${session.title}")
+    }
+
+    fun deleteSavedConversateSession(sessionId: String) {
+        viewModelScope.launch {
+            val remaining = conversateSessions.value.filterNot { it.id == sessionId }
+            prefs.saveConversateSessions(remaining)
+            showBanner("Slettet lagret sesjon")
+        }
+    }
+
+    fun generateConversateSummaryNow(saveSession: Boolean = true) {
+        val entries = _conversateEntries.value
+        val cues = _ambientInsights.value
+        if (entries.isEmpty() && cues.isEmpty()) {
+            showBanner("Ingen samtale å oppsummere ennå")
+            return
+        }
+        val transcriptStr = entries.joinToString("\n") { e ->
+            val mark = if (e.isStarred) "[VIKTIG] " else ""
+            "[${e.timeLabel}] $mark${e.originalText}"
+        }
+        val cuesStr = cues.joinToString("\n") { c ->
+            "[${c.category.badge}] ${c.headline}: ${c.text}"
+        }
+        val cfg = _ambientConfig.value
+
+        viewModelScope.launch {
+            _conversateSummarizing.value = true
+            val summary = aiRepository.generateConversateSummary(
+                transcript = transcriptStr,
+                prepNotes = cfg.prepNotes,
+                cuesText = cuesStr,
+                config = aiConfig.value
+            ).copy(generatedAtLabel = timeFormat.format(Date()))
+            _conversateSummary.value = summary
+            _conversateSummarizing.value = false
+
+            if (saveSession) {
+                val firstTopic = summary.keyTopics.firstOrNull()
+                    ?: entries.firstOrNull()?.originalText?.take(34)
+                    ?: "Conversate-samtale"
+                val sec = _conversateElapsedSec.value
+                val durLabel = String.format(Locale.US, "%02d:%02d", sec / 60, sec % 60)
+                val record = ConversateSessionRecord(
+                    id = "conv_${System.currentTimeMillis()}",
+                    title = firstTopic,
+                    dateTimeLabel = SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date()),
+                    durationLabel = durLabel,
+                    transcript = entries,
+                    cues = cues,
+                    summary = summary
+                )
+                val updatedList = (listOf(record) + conversateSessions.value).take(15)
+                prefs.saveConversateSessions(updatedList)
+            }
+
+            if (!cfg.hideGlassesDisplay) {
+                sendG1AiResponse(
+                    tag = "CONVERSATE REC",
+                    title = "AI-Sammendrag klart",
+                    fullText = summary.overview,
+                    fromEvenAiGesture = false,
+                    autoCyclePages = true
+                )
+            }
+            showBanner("Conversate AI-sammendrag & Cue List lagret")
         }
     }
 
@@ -1064,12 +1735,22 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
             localeTag = aiConfig.value.speechLocaleTag,
             continuousCaptionMode = true,
             onPartial = { partial ->
+                val cfg = _ambientConfig.value
                 if (_currentRoute.value == AppRoute.AMBIENT_AI) {
                     pushHudPayload(
                         HudContentMode.AMBIENT_COPILOT,
-                        "Co-Pilot Lytter (${_ambientConfig.value.profile.label})",
+                        "Conversate (${cfg.profile.label})",
                         partial
                     )
+                }
+                val now = System.currentTimeMillis()
+                if (cfg.showLiveCaptionsOnGlasses &&
+                    !cfg.hideGlassesDisplay &&
+                    _activeConversateCue.value == null &&
+                    now - lastConversatePartialPushMs >= 550L
+                ) {
+                    lastConversatePartialPushMs = now
+                    renderConversateGlassesHud(overrideCaption = partial)
                 }
             },
             onSilenceRestart = { startAmbientListenLoop() },
@@ -1077,15 +1758,53 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
                 val updated = (_ambientTranscriptBuffer.value + heard).takeLast(14)
                 _ambientTranscriptBuffer.value = updated
 
+                val entryId = "ce_${System.currentTimeMillis()}"
+                val entry = ConversateTranscriptEntry(
+                    id = entryId,
+                    timeLabel = secFormat.format(Date()),
+                    originalText = heard
+                )
+                _conversateEntries.value = (_conversateEntries.value + entry).takeLast(150)
+
+                val cfg = _ambientConfig.value
+                if (cfg.liveTranslationEnabled) {
+                    viewModelScope.launch {
+                        when (val tr = aiRepository.translateText(
+                            text = heard,
+                            sourceLang = "Automatisk",
+                            targetLang = cfg.targetLanguage.label,
+                            config = aiConfig.value
+                        )) {
+                            is AiResult.Success -> {
+                                val translated = tr.text.trim()
+                                _conversateEntries.value = _conversateEntries.value.map {
+                                    if (it.id == entryId) it.copy(translatedText = translated) else it
+                                }
+                                if (cfg.enabled && !cfg.hideGlassesDisplay && cfg.showLiveCaptionsOnGlasses) {
+                                    renderConversateGlassesHud(
+                                        overrideCaption = heard,
+                                        overrideTranslation = translated
+                                    )
+                                }
+                            }
+                            is AiResult.Error -> Unit
+                        }
+                    }
+                } else if (cfg.showLiveCaptionsOnGlasses && !cfg.hideGlassesDisplay && _activeConversateCue.value == null) {
+                    renderConversateGlassesHud(overrideCaption = heard)
+                }
+
                 val isDirect = looksLikeDirectQuestion(heard)
                 val now = System.currentTimeMillis()
                 val cooldownElapsed = now - lastAmbientSuggestionTimeMs >=
-                    (_ambientConfig.value.suggestionCooldownSec * 1000L)
+                    (cfg.suggestionCooldownSec * 1000L)
 
                 if (isDirect) {
+                    lastAmbientSuggestionTimeMs = now
+                    lastAnalyzedBufferSize = updated.size
                     askAmbientDirectQuestion(heard)
                 } else if (cooldownElapsed && updated.size > lastAnalyzedBufferSize) {
-                    requestAmbientSuggestionNow()
+                    requestAmbientSuggestionNow(forceEvenIfEmpty = false)
                 }
 
                 if (_ambientConfig.value.enabled) {
@@ -1098,41 +1817,129 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
         )
     }
 
-    fun requestAmbientSuggestionNow() {
+    private fun renderConversateGlassesHud(
+        overrideCaption: String? = null,
+        overrideTranslation: String? = null
+    ) {
+        val cfg = _ambientConfig.value
+        if (cfg.hideGlassesDisplay) return
+
+        val cue = if (cfg.showAiCuesOnGlasses) _activeConversateCue.value else null
+        val lastEntry = _conversateEntries.value.lastOrNull()
+        val liveCap = if (cfg.showLiveCaptionsOnGlasses) {
+            overrideCaption ?: lastEntry?.originalText.orEmpty()
+        } else ""
+        val transCap = if (cfg.showLiveCaptionsOnGlasses && cfg.liveTranslationEnabled) {
+            overrideTranslation ?: lastEntry?.translatedText
+        } else null
+
+        val sec = _conversateElapsedSec.value
+        val dur = String.format(Locale.US, "%02d:%02d", sec / 60, sec % 60)
+
+        if (hudSettings.value.useG1BmpGraphics) {
+            val bmp = EvenG1MoreGraphics.renderConversateBmp(
+                cueBadge = cue?.category?.badge ?: if (cfg.liveTranslationEnabled) "OVERS." else "LIVE",
+                cueHeadline = cue?.headline.orEmpty(),
+                cueBody = cue?.text.orEmpty(),
+                liveCaption = liveCap,
+                translatedCaption = transCap,
+                durationLabel = dur,
+                isListening = cfg.enabled,
+                proMode = cfg.proModeEnabled
+            )
+            bleHub.sendHudBmpToG1(
+                EvenG1Graphics.encodeTo1BitBmp(bmp, hudSettings.value.invertG1Bmp),
+                exitEvenAiFirst = lastVoiceWasFromG1
+            )
+        } else {
+            val textOut = buildString {
+                if (cue != null) {
+                    appendLine("[${cue.category.badge}] ${cue.headline}: ${cue.text}")
+                }
+                if (transCap != null) {
+                    append("→ $transCap")
+                } else if (liveCap.isNotBlank()) {
+                    append(liveCap)
+                }
+            }.trim().ifBlank { "Conversate Pro klar" }
+            bleHub.sendHudTextToG1(textOut, exitMicFirst = lastVoiceWasFromG1)
+        }
+    }
+
+    private fun triggerCueOverlayOnGlasses(insight: AmbientInsight) {
+        _activeConversateCue.value = insight
+        conversateCueFadeJob?.cancel()
+        if (_ambientConfig.value.showAiCuesOnGlasses && !_ambientConfig.value.hideGlassesDisplay) {
+            renderConversateGlassesHud()
+            // Like Even G2, fade the AI Cue card back to live captions after ~9s if still listening
+            conversateCueFadeJob = viewModelScope.launch {
+                delay(9000L)
+                if (_activeConversateCue.value?.id == insight.id) {
+                    _activeConversateCue.value = null
+                    if (_ambientConfig.value.enabled && _ambientConfig.value.showLiveCaptionsOnGlasses) {
+                        renderConversateGlassesHud()
+                    }
+                }
+            }
+        }
+    }
+
+    fun requestAmbientSuggestionNow(forceEvenIfEmpty: Boolean = true) {
         val buffer = _ambientTranscriptBuffer.value
-        if (buffer.isEmpty()) {
-            showBanner("Snakk litt først så AI hører konteksten")
+        if (buffer.isEmpty() && !forceEvenIfEmpty) {
+            showBanner("Snakk litt først så Conversate hører konteksten")
             return
         }
         lastAmbientSuggestionTimeMs = System.currentTimeMillis()
         lastAnalyzedBufferSize = buffer.size
-        val windowText = buffer.takeLast(6).joinToString("\n")
+        val windowText = if (buffer.isNotEmpty()) {
+            buffer.takeLast(8).joinToString("\n")
+        } else {
+            "Samtalen har akkurat startet (bruk eventuelle Prep Notes eller gi et friskt Conversate AI Cue)."
+        }
         val cfg = _ambientConfig.value
 
         viewModelScope.launch {
             _ambientThinking.value = true
+            val directPrompt = if (buffer.isEmpty()) {
+                when (cfg.profile) {
+                    AmbientContextProfile.STANDUP_GROV ->
+                        "Kjør en kort, sykt morsom og litt grov norsk stand-up åpning på 2 setninger!"
+                    AmbientContextProfile.FACTS_TRIVIA ->
+                        "Gi meg ett overraskende, sprøtt ekte fakta på 2 korte setninger!"
+                    else ->
+                        if (cfg.prepNotes.isNotBlank()) "Gi et skarpt samtaleforslag eller nøkkelpunkt basert på Prep Notes!"
+                        else "Kom med én frisk blanding av fakta, begrep eller samtaleforslag på 2 korte setninger!"
+                }
+            } else null
+
             when (val res = aiRepository.analyzeAmbientConversation(
                 transcriptWindow = windowText,
                 profile = cfg.profile,
                 customContextNote = cfg.customContextNote,
-                directQuestion = null,
-                config = aiConfig.value
+                directQuestion = directPrompt,
+                config = aiConfig.value,
+                prepNotes = cfg.prepNotes,
+                proMode = cfg.proModeEnabled
             )) {
                 is AiResult.Success -> {
                     val clean = res.text.trim()
                     if (!clean.equals("INGEN", ignoreCase = true) && clean.isNotBlank()) {
+                        val (cat, headline, body) = ConversateCueParser.parse(clean, cfg.profile)
                         val insight = AmbientInsight(
                             id = "ins_${System.currentTimeMillis()}",
                             timeLabel = timeFormat.format(Date()),
-                            text = clean,
+                            text = body,
                             isDirectReply = false,
-                            providerLabel = res.providerLabel
+                            providerLabel = res.providerLabel,
+                            category = cat,
+                            headline = headline
                         )
-                        _ambientInsights.value = (_ambientInsights.value + insight).takeLast(20)
-                        pushHudPayload(HudContentMode.AMBIENT_COPILOT, "Forslag (${cfg.profile.label})", clean)
-                        bleHub.sendHudTextToG1(clean)
+                        _ambientInsights.value = (_ambientInsights.value + insight).takeLast(40)
+                        pushHudPayload(HudContentMode.AMBIENT_COPILOT, "${cat.badge} • $headline", body)
+                        triggerCueOverlayOnGlasses(insight)
                         if (cfg.speakSuggestions) {
-                            voiceEngine.speak(clean, aiConfig.value.speechLocaleTag)
+                            voiceEngine.speak(body, aiConfig.value.speechLocaleTag)
                         }
                     }
                 }
@@ -1145,7 +1952,7 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
     fun askAmbientDirectQuestion(question: String) {
         val cleanQ = question.trim()
         if (cleanQ.isEmpty()) return
-        val windowText = _ambientTranscriptBuffer.value.takeLast(6).joinToString("\n")
+        val windowText = _ambientTranscriptBuffer.value.takeLast(8).joinToString("\n")
         val cfg = _ambientConfig.value
 
         viewModelScope.launch {
@@ -1155,26 +1962,33 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
                 profile = cfg.profile,
                 customContextNote = cfg.customContextNote,
                 directQuestion = cleanQ,
-                config = aiConfig.value
+                config = aiConfig.value,
+                prepNotes = cfg.prepNotes,
+                proMode = cfg.proModeEnabled
             )) {
                 is AiResult.Success -> {
+                    val (cat, headline, body) = ConversateCueParser.parse(res.text, cfg.profile)
                     val insight = AmbientInsight(
                         id = "ans_${System.currentTimeMillis()}",
                         timeLabel = timeFormat.format(Date()),
-                        text = res.text,
+                        text = body,
                         isDirectReply = true,
-                        providerLabel = res.providerLabel
+                        providerLabel = res.providerLabel,
+                        category = cat,
+                        headline = headline
                     )
-                    _ambientInsights.value = (_ambientInsights.value + insight).takeLast(20)
-                    pushHudPayload(HudContentMode.AMBIENT_COPILOT, res.providerLabel, res.text)
-                    bleHub.sendHudTextToG1(res.text)
+                    _ambientInsights.value = (_ambientInsights.value + insight).takeLast(40)
+                    pushHudPayload(HudContentMode.AMBIENT_COPILOT, "${cat.badge} • $headline", body)
+                    triggerCueOverlayOnGlasses(insight)
+                    lastVoiceWasFromG1 = false
                     if (aiConfig.value.ttsEnabled || cfg.speakSuggestions) {
-                        voiceEngine.speak(res.text, aiConfig.value.speechLocaleTag)
+                        voiceEngine.speak(body, aiConfig.value.speechLocaleTag)
                     }
                 }
                 is AiResult.Error -> showBanner(res.message)
             }
             _ambientThinking.value = false
+            maybeResumeAmbientAfterDirectVoice()
         }
     }
 
@@ -1184,9 +1998,19 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
             "claude" in l ||
             "hei ai" in l ||
             "hey ai" in l ||
-            "fortell en historie" in l ||
+            "stand up" in l ||
+            "stand-up" in l ||
+            "standup" in l ||
+            "grov" in l ||
+            "vits" in l ||
+            "roast" in l ||
+            "fakta" in l ||
+            "fact" in l ||
+            "forslag" in l ||
+            "fortell" in l ||
             "lag en historie" in l ||
             l.startsWith("hva ") ||
+            l.startsWith("hvem ") ||
             l.startsWith("hvordan ") ||
             l.startsWith("hvorfor ") ||
             l.startsWith("kan du ")
@@ -1214,20 +2038,104 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
         if (!exceptTvAudio && _tvAudioListening.value) {
             _tvAudioListening.value = false
         }
+        audioFitnessEngine.stopAudioCapture()
+    }
+
+    private fun maybeResumeAmbientAfterDirectVoice() {
+        if (resumeAmbientAfterVoiceAi && _ambientConfig.value.enabled) {
+            resumeAmbientAfterVoiceAi = false
+            viewModelScope.launch {
+                delay(450L)
+                if (_ambientConfig.value.enabled && !voiceEngine.isListening.value) {
+                    startAmbientListenLoop()
+                }
+            }
+        }
+    }
+
+    private fun startVoiceAiFromGlassesTemple() {
+        lastVoiceWasFromG1 = true
+        if (_ambientConfig.value.enabled) {
+            resumeAmbientAfterVoiceAi = true
+            voiceEngine.stopListening()
+        } else {
+            stopOtherMicModes()
+        }
+        if (_currentRoute.value != AppRoute.AI && _currentRoute.value != AppRoute.AMBIENT_AI) {
+            navigateTo(AppRoute.AI)
+        }
+        pushHudPayload(HudContentMode.AI_RESPONSE, "Brillestang lytter…", "Snakk spørsmålet ditt nå")
+        bleHub.sendHudTextToG1(
+            text = "LYTTER… Snakk spørsmålet nå",
+            page = 1,
+            totalPages = 1,
+            screenStatus = EvenG1Protocol.SCREEN_STATUS_AI_DISPLAYING,
+            exitMicFirst = true
+        )
+        showBanner("Venstre brillestang aktiv — still spørsmålet ditt nå")
+        voiceEngine.startListening(
+            localeTag = aiConfig.value.speechLocaleTag,
+            onPartial = { partial ->
+                pushHudPayload(HudContentMode.AI_RESPONSE, "Lytter (G1)…", partial)
+                bleHub.sendHudTextToG1(
+                    text = partial,
+                    page = 1,
+                    totalPages = 1,
+                    screenStatus = EvenG1Protocol.SCREEN_STATUS_AI_DISPLAYING,
+                    exitMicFirst = false
+                )
+            },
+            onFinalResult = { finalText ->
+                if (handleConversateWakeCommand(finalText)) return@startListening
+                if (_currentRoute.value == AppRoute.AMBIENT_AI) {
+                    askAmbientDirectQuestion(finalText)
+                } else {
+                    sendAiMessage(finalText)
+                }
+            }
+        )
+    }
+
+    private fun handleConversateWakeCommand(spoken: String): Boolean {
+        val l = spoken.lowercase()
+        val wantsConversate = ("conversate" in l || "konverser" in l) &&
+            ("start" in l || "åpne" in l || "open" in l || "hey even" in l || "hei even" in l)
+        if (!wantsConversate) return false
+        lastVoiceWasFromG1 = false
+        resumeAmbientAfterVoiceAi = false
+        navigateTo(AppRoute.AMBIENT_AI)
+        if (!_ambientConfig.value.enabled) {
+            toggleAmbientEnabled()
+        }
+        return true
     }
 
     // --- Voice & AI ---
     fun toggleVoiceAiListening() {
-        if (voiceEngine.isListening.value) {
+        if (voiceEngine.isListening.value && !resumeAmbientAfterVoiceAi) {
             voiceEngine.stopListening()
+            lastVoiceWasFromG1 = false
         } else {
-            stopOtherMicModes()
+            lastVoiceWasFromG1 = false
+            if (_ambientConfig.value.enabled) {
+                resumeAmbientAfterVoiceAi = true
+                voiceEngine.stopListening()
+            } else {
+                stopOtherMicModes()
+            }
+            bleHub.sendHudTextToG1(
+                text = "LYTTER… Snakk nå",
+                page = 1,
+                totalPages = 1,
+                screenStatus = EvenG1Protocol.SCREEN_STATUS_AI_DISPLAYING
+            )
             voiceEngine.startListening(
                 localeTag = aiConfig.value.speechLocaleTag,
                 onPartial = { partial ->
                     pushHudPayload(HudContentMode.AI_RESPONSE, "Lytter…", partial)
                 },
                 onFinalResult = { finalText ->
+                    if (handleConversateWakeCommand(finalText)) return@startListening
                     sendAiMessage(finalText)
                 }
             )
@@ -1236,7 +2144,13 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
 
     fun sendAiMessage(userText: String) {
         val clean = userText.trim()
-        if (clean.isEmpty()) return
+        if (clean.isEmpty()) {
+            maybeResumeAmbientAfterDirectVoice()
+            return
+        }
+
+        val triggeredFromG1 = lastVoiceWasFromG1
+        lastVoiceWasFromG1 = false
 
         val userMsg = ChatMessage(
             id = "u_${System.currentTimeMillis()}",
@@ -1247,6 +2161,13 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
         _messages.value = updatedHistory
         _aiUiState.value = AiUiState.Thinking
         pushHudPayload(HudContentMode.AI_RESPONSE, "Tenker…", clean)
+        bleHub.sendHudTextToG1(
+            text = "Tenker på: ${clean.take(70)}…",
+            page = 1,
+            totalPages = 1,
+            screenStatus = EvenG1Protocol.SCREEN_STATUS_AI_DISPLAYING,
+            exitMicFirst = triggeredFromG1
+        )
 
         viewModelScope.launch {
             when (val result = aiRepository.sendMessage(updatedHistory, clean, aiConfig.value)) {
@@ -1261,7 +2182,13 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
                     _messages.value = _messages.value + botMsg
                     _aiUiState.value = AiUiState.Idle
                     pushHudPayload(HudContentMode.AI_RESPONSE, result.providerLabel, result.text)
-                    bleHub.sendHudTextToG1(result.text)
+                    sendG1AiResponse(
+                        tag = "TALE-AI",
+                        title = result.providerLabel,
+                        fullText = result.text,
+                        fromEvenAiGesture = triggeredFromG1,
+                        autoCyclePages = true
+                    )
                     if (aiConfig.value.ttsEnabled) {
                         voiceEngine.speak(result.text, aiConfig.value.speechLocaleTag)
                     }
@@ -1269,8 +2196,80 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
                 is AiResult.Error -> {
                     _aiUiState.value = AiUiState.Error(result.message)
                     pushHudPayload(HudContentMode.AI_RESPONSE, "AI-feil", result.message)
+                    sendG1AiResponse(
+                        tag = "AI-FEIL",
+                        title = "Tilkoblingsfeil",
+                        fullText = result.message,
+                        fromEvenAiGesture = triggeredFromG1,
+                        autoCyclePages = false
+                    )
                 }
             }
+            maybeResumeAmbientAfterDirectVoice()
+        }
+    }
+
+    private fun sendG1AiResponse(
+        tag: String,
+        title: String,
+        fullText: String,
+        fromEvenAiGesture: Boolean,
+        autoCyclePages: Boolean
+    ) {
+        aiPageAutoJob?.cancel()
+        val pages = paginateTextForGlasses(fullText, charsPerPage = 135)
+        aiGlassesPages = pages
+        aiGlassesPageIdx = 0
+        aiGlassesTag = tag
+        aiGlassesTitle = title
+
+        pushAiPageToGlasses(pageIdx = 0, exitEvenAiFirst = fromEvenAiGesture)
+
+        if (autoCyclePages && pages.size > 1) {
+            aiPageAutoJob = viewModelScope.launch {
+                for (nextPage in 1 until pages.size) {
+                    delay(5_500L)
+                    aiGlassesPageIdx = nextPage
+                    pushAiPageToGlasses(pageIdx = nextPage, exitEvenAiFirst = false)
+                }
+            }
+        }
+    }
+
+    private fun stepAiGlassesPage(delta: Int) {
+        if (aiGlassesPages.isEmpty()) return
+        aiPageAutoJob?.cancel()
+        aiGlassesPageIdx = (aiGlassesPageIdx + delta + aiGlassesPages.size) % aiGlassesPages.size
+        pushAiPageToGlasses(pageIdx = aiGlassesPageIdx, exitEvenAiFirst = false)
+    }
+
+    private fun pushAiPageToGlasses(pageIdx: Int, exitEvenAiFirst: Boolean) {
+        val pages = aiGlassesPages
+        if (pages.isEmpty()) return
+        val safeIdx = pageIdx.coerceIn(0, pages.lastIndex)
+        val pageText = pages[safeIdx]
+        val total = pages.size
+        val pageTag = if (total > 1) "$aiGlassesTag (${safeIdx + 1}/$total)" else aiGlassesTag
+
+        if (hudSettings.value.useG1BmpGraphics) {
+            val bmp = EvenG1Graphics.renderHudCardBmp(
+                tag = pageTag,
+                clockText = timeFormat.format(Date()),
+                title = aiGlassesTitle,
+                body = pageText
+            )
+            bleHub.sendHudBmpToG1(
+                bmpBytes = EvenG1Graphics.encodeTo1BitBmp(bmp, hudSettings.value.invertG1Bmp),
+                exitEvenAiFirst = exitEvenAiFirst
+            )
+        } else {
+            bleHub.sendHudTextToG1(
+                text = pageText,
+                page = safeIdx + 1,
+                totalPages = total,
+                screenStatus = if (exitEvenAiFirst) EvenG1Protocol.SCREEN_STATUS_AI_DONE else EvenG1Protocol.SCREEN_STATUS_NEW_TEXT,
+                exitMicFirst = exitEvenAiFirst
+            )
         }
     }
 
@@ -1512,10 +2511,16 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
     fun syncSpeedDashboardToGlasses() {
         val st = navigationManager.state.value
         val temp = miniApps.ticker.value.tempCelsius
+        val radar = _roadRadarState.value
+        val nearestAlert = radar.activeWarning ?: radar.alerts.firstOrNull()
         val nextStep = st.steps.getOrNull(st.currentStepIndex)
         val nextHint = nextStep?.let { "${it.arrowSymbol} ${it.instruction} (${it.distanceMeters} m)" }
             ?: if (st.hasGpsLock) "GPS aktiv • Klar til kjøring" else "Venter på GPS-signal…"
-        val body = "${st.speedKmh.toInt()} km/t • Tur ${String.format("%.2f", st.tripDistanceMeters / 1000f)} km • $nextHint"
+        val radarTxt = nearestAlert?.let {
+            val d = if (it.distanceMeters < 1000) "${it.distanceMeters}m" else String.format(Locale.US, "%.1fkm", it.distanceMeters / 1000f)
+            " • ${it.type.shortBadge} $d"
+        }.orEmpty()
+        val body = "${st.speedKmh.toInt()} km/t • Tur ${String.format("%.2f", st.tripDistanceMeters / 1000f)} km • $nextHint$radarTxt"
         pushHudPayload(HudContentMode.BIKE_CAR_HUD, "Bil / Sykkel HUD", body)
 
         if (hudSettings.value.useG1BmpGraphics) {
@@ -1525,7 +2530,11 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
                 tripKm = st.tripDistanceMeters / 1000f,
                 headingDeg = st.headingDegrees,
                 tempCelsius = temp,
-                nextTurnHint = nextHint
+                nextTurnHint = nextHint,
+                speedLimitKmh = radar.currentSpeedLimitKmh,
+                nearestAlertBadge = nearestAlert?.type?.shortBadge,
+                nearestAlertDistMeters = nearestAlert?.distanceMeters,
+                isSlipperyRisk = radar.isSlipperyRisk
             )
             bleHub.sendHudBmpToG1(EvenG1Graphics.encodeTo1BitBmp(bmp, hudSettings.value.invertG1Bmp))
         } else {
@@ -2115,21 +3124,624 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    // --- 7. Glance Dashboard ---
+    private fun readPhoneBatteryPct(): Int {
+        val bm = getApplication<Application>().getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        val cap = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 100
+        return cap.coerceIn(0, 100)
+    }
+
+    fun refreshGlanceDashboard() {
+        _phoneBatteryPct.value = readPhoneBatteryPct()
+        bleHub.queryG1Battery()
+        if (EpubAndCalendarHelper.hasCalendarPermission(getApplication())) {
+            _calendarEvents.value = EpubAndCalendarHelper.queryUpcomingCalendarEvents(getApplication())
+        }
+        miniApps.refreshLiveTicker()
+        viewModelScope.launch {
+            val power = TransitAndMarketApi.fetchNorwegianPowerPrices(powerRegion.value)
+            _powerSnapshot.value = power
+            syncGlanceToHud()
+        }
+    }
+
+    private fun syncGlanceToHud() {
+        val clockStr = timeFormat.format(Date())
+        val dateStr = SimpleDateFormat("EEE dd. MMM", Locale("nb", "NO")).format(Date())
+        val g1 = bleHub.g1Status.value
+        val ticker = miniApps.ticker.value
+        val power = _powerSnapshot.value
+        val nextEv = _calendarEvents.value.firstOrNull()
+        val unread = NotificationRelayBus.notifications.value.size
+        val weatherLine = "${ticker.tempCelsius} ${ticker.weatherDesc}".take(16)
+        val powerLine = power.currentOreKwh?.let { "${it.toInt()} øre/kWh" } ?: "-- øre"
+        val nextLine = nextEv?.let {
+            "${it.timeRangeLabel} ${it.title} (${if (it.minutesUntilStart <= 0) "NÅ" else "om ${it.minutesUntilStart}m"})"
+        } ?: "Ingen avtaler neste 24t"
+
+        pushHudPayload(HudContentMode.GLANCE, "Glance ($clockStr)", "$weatherLine • $powerLine\n$nextLine")
+        if (hudSettings.value.useG1BmpGraphics) {
+            val bmp = EvenG1MoreGraphics.renderGlanceBmp(
+                clockText = clockStr,
+                dateText = dateStr,
+                phoneBatPct = _phoneBatteryPct.value,
+                g1LeftBatPct = g1.leftBatteryPct,
+                g1RightBatPct = g1.rightBatteryPct,
+                weatherLine = weatherLine,
+                powerLine = powerLine,
+                nextEventLine = nextLine,
+                unreadNotifs = unread
+            )
+            bleHub.sendHudBmpToG1(EvenG1Graphics.encodeTo1BitBmp(bmp, hudSettings.value.invertG1Bmp))
+        } else {
+            bleHub.sendHudTextToG1("$clockStr • $weatherLine\n$powerLine | $nextLine")
+        }
+    }
+
+    // --- 1. Entur Sanntid ---
+    fun refreshEnturTransit(query: String) {
+        viewModelScope.launch {
+            _transitState.value = _transitState.value.copy(isLoading = true, error = null)
+            navigationManager.startSensorsAndGps()
+            val nav = navigationManager.state.value
+            val lat = nav.currentLat.takeIf { it != 0.0 } ?: 59.911491
+            val lon = nav.currentLon.takeIf { it != 0.0 } ?: 10.757933
+            val res = TransitAndMarketApi.fetchNearestEnturDepartures(lat, lon, query)
+            _transitState.value = res
+            syncTransitToHud()
+        }
+    }
+
+    private fun syncTransitToHud() {
+        val t = _transitState.value
+        val summary = t.departures.take(3).joinToString("\n") {
+            "${it.lineCode} ${it.destination} (${if (it.minutesUntil <= 0) "NÅ" else "${it.minutesUntil}m"})"
+        }.ifBlank { t.error ?: "Ingen avganger funnet" }
+        pushHudPayload(HudContentMode.TRANSIT, "Entur • ${t.stopName}", summary)
+        if (hudSettings.value.useG1BmpGraphics) {
+            val bmp = EvenG1MoreGraphics.renderTransitBmp(t.stopName, t.departures, t.updatedAt)
+            bleHub.sendHudBmpToG1(EvenG1Graphics.encodeTo1BitBmp(bmp, hudSettings.value.invertG1Bmp))
+        } else {
+            bleHub.sendHudTextToG1("${t.stopName}\n$summary")
+        }
+    }
+
+    // --- 2. Varslingsspeil & AI-svar ---
+    fun updateNotificationFilter(cfg: NotificationFilterConfig) {
+        NotificationRelayBus.updateFilterConfig(cfg)
+        viewModelScope.launch { prefs.saveNotificationFilter(cfg) }
+    }
+
+    fun pushNotificationToG1(item: MirroredNotification) {
+        pushHudPayload(HudContentMode.NOTIFICATIONS, "${item.appLabel} • ${item.senderTitle}", item.messageText)
+        sendG1CardOrText(item.appLabel.uppercase(), item.senderTitle, item.messageText)
+    }
+
+    fun generateNotificationAiReply(item: MirroredNotification) {
+        viewModelScope.launch {
+            val prompt = "Skriv ett kort, høflig norsk hurtigsvar (maks 12 ord) til denne meldingen fra ${item.senderTitle} (${item.appLabel}): \"${item.messageText}\". Returner kun selve svaret."
+            when (val res = aiRepository.sendMessage(emptyList(), prompt, aiConfig.value)) {
+                is AiResult.Success -> {
+                    val reply = res.text.trim().removeSurrounding("\"")
+                    NotificationRelayBus.attachAiReply(item.key, reply)
+                    pushHudPayload(HudContentMode.NOTIFICATIONS, "AI-forslag til ${item.senderTitle}", reply)
+                    sendG1CardOrText("AI-SVAR", item.senderTitle, "$reply\n(Flic 2x = Send)")
+                }
+                is AiResult.Error -> showBanner(res.message)
+            }
+        }
+    }
+
+    fun sendNotificationReply(key: String, reply: String) {
+        val res = NotificationRelayBus.sendQuickReply(getApplication(), key, reply)
+        res.onSuccess { showBanner(it) }
+            .onFailure { showBanner(it.message ?: "Kunne ikke sende hurtigsvar") }
+    }
+
+    fun clearNotificationHistory() {
+        NotificationRelayBus.clearHistory()
+    }
+
+    // --- 3. Kalender ---
+    fun refreshCalendarEvents(pushToG1: Boolean = true) {
+        val list = EpubAndCalendarHelper.queryUpcomingCalendarEvents(getApplication())
+        _calendarEvents.value = list
+        if (pushToG1) {
+            val next = list.firstOrNull()
+            if (next != null) pushCalendarEventToG1(next)
+            else {
+                pushHudPayload(HudContentMode.CALENDAR, "Kalender-HUD", "Ingen kommende avtaler neste 24t")
+                sendG1CardOrText("KALENDER", "Neste 24 timer", "Ingen avtaler funnet")
+            }
+        }
+    }
+
+    fun pushCalendarEventToG1(ev: CalendarEventItem) {
+        val countdown = if (ev.minutesUntilStart <= 0) "PÅGÅR NÅ" else "Om ${ev.minutesUntilStart} min"
+        val body = "${ev.timeRangeLabel} ($countdown)${if (ev.location.isNotBlank()) " • ${ev.location}" else ""}"
+        pushHudPayload(HudContentMode.CALENDAR, ev.title, body)
+        sendG1CardOrText("KALENDER $countdown", ev.title, body)
+    }
+
+    // --- 4. EPUB / Bok & RSS Nyhetsleser ---
+    fun loadReaderBook(uri: Uri, displayName: String) {
+        viewModelScope.launch {
+            _readerState.value = _readerState.value.copy(isLoading = true, error = null)
+            val (title, pages) = EpubAndCalendarHelper.readBookFromUri(getApplication(), uri, displayName)
+            _readerState.value = ReaderState(
+                sourceTitle = title,
+                pages = pages,
+                pageIndex = 0,
+                articles = emptyList(),
+                isLoading = false
+            )
+            syncReaderToHud()
+            showBanner("Åpnet $title (${pages.size} sider)")
+        }
+    }
+
+    fun loadRssFeed(preset: ReaderFeedPreset) {
+        viewModelScope.launch {
+            _readerState.value = _readerState.value.copy(isLoading = true, error = null, sourceTitle = preset.title)
+            val res = TransitAndMarketApi.fetchRssArticles(preset.url)
+            res.onSuccess { articles ->
+                val pages = if (articles.isNotEmpty()) {
+                    EpubAndCalendarHelper.paginateForGlasses("${articles.first().title}. ${articles.first().summary}")
+                } else listOf("Ingen artikler funnet i ${preset.title}")
+                _readerState.value = ReaderState(
+                    sourceTitle = preset.title,
+                    pages = pages,
+                    pageIndex = 0,
+                    articles = articles,
+                    isLoading = false
+                )
+                syncReaderToHud()
+            }.onFailure {
+                _readerState.value = _readerState.value.copy(isLoading = false, error = it.localizedMessage ?: "RSS-feil")
+            }
+        }
+    }
+
+    fun openRssArticle(article: RssArticleItem) {
+        val pages = EpubAndCalendarHelper.paginateForGlasses("${article.title}. ${article.summary}")
+        _readerState.value = _readerState.value.copy(
+            sourceTitle = article.title.take(28),
+            pages = pages,
+            pageIndex = 0
+        )
+        syncReaderToHud()
+    }
+
+    fun stepReaderPage(delta: Int) {
+        val st = _readerState.value
+        if (st.pages.isEmpty()) return
+        val nextIdx = (st.pageIndex + delta).coerceIn(0, st.pages.lastIndex)
+        _readerState.value = st.copy(pageIndex = nextIdx)
+        syncReaderToHud()
+    }
+
+    private fun syncReaderToHud() {
+        val st = _readerState.value
+        val text = st.pages.getOrElse(st.pageIndex) { "" }
+        val total = st.pages.size.coerceAtLeast(1)
+        pushHudPayload(HudContentMode.READER, "${st.sourceTitle} (${st.pageIndex + 1}/$total)", text)
+        bleHub.sendHudTextToG1(text, page = st.pageIndex + 1, totalPages = total)
+    }
+
+    // --- 5. Norske Strømpriser & Aksjer ---
+    fun selectPowerRegion(region: PowerPriceRegion) {
+        viewModelScope.launch {
+            prefs.savePowerRegion(region)
+            refreshPowerAndStocks(region)
+        }
+    }
+
+    fun addStockSymbol(symbol: String) {
+        val clean = symbol.trim().uppercase()
+        if (clean.isBlank()) return
+        val updated = (stockSymbols.value + clean).distinct().take(8)
+        viewModelScope.launch {
+            prefs.saveStockSymbols(updated)
+            refreshPowerAndStocks()
+        }
+    }
+
+    fun removeStockSymbol(symbol: String) {
+        val updated = stockSymbols.value.filterNot { it.equals(symbol, ignoreCase = true) }
+        viewModelScope.launch {
+            prefs.saveStockSymbols(updated)
+            refreshPowerAndStocks()
+        }
+    }
+
+    fun refreshPowerAndStocks(regionOverride: PowerPriceRegion = powerRegion.value) {
+        viewModelScope.launch {
+            _powerSnapshot.value = _powerSnapshot.value.copy(region = regionOverride, isLoading = true, error = null)
+            _stocksLoading.value = true
+            _stocksError.value = null
+            val power = TransitAndMarketApi.fetchNorwegianPowerPrices(regionOverride)
+            _powerSnapshot.value = power
+            val syms = stockSymbols.value
+            if (syms.isNotEmpty()) {
+                val quotes = TransitAndMarketApi.fetchStockQuotes(syms)
+                quotes.onSuccess { _stockQuotes.value = it }
+                    .onFailure { _stocksError.value = it.localizedMessage ?: "Børs-feil" }
+            }
+            _stocksLoading.value = false
+            syncPowerStocksToHud()
+        }
+    }
+
+    private fun syncPowerStocksToHud() {
+        val p = _powerSnapshot.value
+        val stockLines = _stockQuotes.value.map {
+            "${it.symbol}: ${it.priceFormatted} (${String.format(Locale.US, "%+.1f%%", it.changePercent)})"
+        }
+        val oreStr = p.currentOreKwh?.let { String.format(Locale.US, "%.1f øre/kWh", it) } ?: "-- øre"
+        pushHudPayload(HudContentMode.POWER_STOCKS, "Strøm (${p.region.code}): $oreStr", stockLines.joinToString("\n"))
+        if (hudSettings.value.useG1BmpGraphics) {
+            val bmp = EvenG1MoreGraphics.renderPowerStocksBmp(p.region.code, p.currentOreKwh, p.nextHourOreKwh, stockLines)
+            bleHub.sendHudBmpToG1(EvenG1Graphics.encodeTo1BitBmp(bmp, hudSettings.value.invertG1Bmp))
+        } else {
+            bleHub.sendHudTextToG1("Strøm ${p.region.code}: $oreStr\n${stockLines.take(2).joinToString(" • ")}")
+        }
+    }
+
+    // --- 9. Løpe- & Trenings-HUD ---
+    fun toggleFitnessSession() {
+        navigationManager.startSensorsAndGps()
+        audioFitnessEngine.toggleFitnessSession(
+            getGpsDistanceAndSpeed = {
+                val nav = navigationManager.state.value
+                nav.tripDistanceMeters to nav.speedKmh
+            },
+            onTick = { st -> syncFitnessToHud(st) }
+        )
+        syncFitnessToHud(audioFitnessEngine.fitness.value)
+    }
+
+    fun recordFitnessLap() {
+        audioFitnessEngine.recordFitnessLap { syncFitnessToHud(it) }
+        showBanner("Ny runde registrert!")
+    }
+
+    fun resetFitnessSession() {
+        audioFitnessEngine.resetFitnessSession { syncFitnessToHud(it) }
+    }
+
+    private fun syncFitnessToHud(st: FitnessSessionState) {
+        val t = String.format(Locale.US, "%02d:%02d", st.elapsedSeconds / 60, st.elapsedSeconds % 60)
+        val km = String.format(Locale.US, "%.2f km", st.distanceMeters / 1000f)
+        pushHudPayload(HudContentMode.FITNESS, "Trening ($t)", "$km • ${st.steps} skritt • ${st.paceMinPerKm}/km")
+        if (hudSettings.value.useG1BmpGraphics) {
+            val bmp = EvenG1MoreGraphics.renderFitnessBmp(st.elapsedSeconds, st.steps, st.distanceMeters, st.paceMinPerKm, st.speedKmh)
+            bleHub.sendHudBmpToG1(EvenG1Graphics.encodeTo1BitBmp(bmp, hudSettings.value.invertG1Bmp))
+        } else {
+            bleHub.sendHudTextToG1("$t • $km\n${st.steps} skritt • ${st.paceMinPerKm}/km")
+        }
+    }
+
+    // --- 10. Gitarstemmer & Visuell Metronom ---
+    fun toggleGuitarTuner() {
+        if (!audioFitnessEngine.tuner.value.listening) {
+            voiceEngine.stopListening()
+            stopOtherMicModes()
+        }
+        audioFitnessEngine.toggleTuner { syncTunerMetronomeToHud() }
+    }
+
+    fun toggleMetronome(playClick: Boolean) {
+        audioFitnessEngine.toggleMetronome(playClick) { syncTunerMetronomeToHud() }
+    }
+
+    fun setMetronomeBpm(bpm: Int) {
+        audioFitnessEngine.setMetronomeBpm(bpm)
+        syncTunerMetronomeToHud()
+    }
+
+    fun setMetronomeBeatsPerBar(beats: Int) {
+        audioFitnessEngine.setMetronomeBeatsPerBar(beats)
+        syncTunerMetronomeToHud()
+    }
+
+    private fun syncTunerMetronomeToHud() {
+        val t = audioFitnessEngine.tuner.value
+        val m = audioFitnessEngine.metronome.value
+        val body = "${t.noteName} (${String.format(Locale.US, "%.1f", t.frequencyHz)} Hz, ${t.centsOffset}c) • ${m.bpm} BPM"
+        pushHudPayload(HudContentMode.TUNER, "Stemmer & Metronom", body)
+        if (hudSettings.value.useG1BmpGraphics) {
+            val bmp = EvenG1MoreGraphics.renderTunerMetronomeBmp(t.noteName, t.frequencyHz, t.centsOffset, m.bpm, m.currentBeat, m.beatsPerBar)
+            bleHub.sendHudBmpToG1(EvenG1Graphics.encodeTo1BitBmp(bmp, hudSettings.value.invertG1Bmp))
+        } else {
+            bleHub.sendHudTextToG1(body)
+        }
+    }
+
+    // --- 11. Støy- & Babymonitor ---
+    fun toggleNoiseMonitor() {
+        if (!audioFitnessEngine.noise.value.active) {
+            voiceEngine.stopListening()
+            stopOtherMicModes()
+        }
+        audioFitnessEngine.toggleNoiseMonitor { snap, alerted ->
+            syncNoiseMonitorToHud(snap, alerted)
+        }
+    }
+
+    fun setNoiseThreshold(db: Int) {
+        audioFitnessEngine.setNoiseThreshold(db)
+        syncNoiseMonitorToHud(audioFitnessEngine.noise.value, false)
+    }
+
+    private fun syncNoiseMonitorToHud(snap: NoiseMonitorSnapshot, alerted: Boolean) {
+        val hdr = if (alerted || snap.alertTriggered) "⚠ STØYVARSEL ${snap.currentDb} dB" else "Støymåler: ${snap.currentDb} dB"
+        pushHudPayload(HudContentMode.NOISE_MONITOR, hdr, "Grense: ${snap.thresholdDb} dB • Topp: ${snap.peakDb} dB")
+        if (hudSettings.value.useG1BmpGraphics) {
+            val bmp = EvenG1MoreGraphics.renderNoiseMonitorBmp(snap.currentDb, snap.thresholdDb, snap.peakDb, snap.alertTriggered)
+            bleHub.sendHudBmpToG1(EvenG1Graphics.encodeTo1BitBmp(bmp, hudSettings.value.invertG1Bmp))
+        } else if (alerted) {
+            bleHub.sendHudTextToG1("⚠ STØYVARSEL: ${snap.currentDb} dB (grense ${snap.thresholdDb} dB)")
+        }
+    }
+
+    // --- 12. QR & 2FA TOTP ---
+    fun handleQrScanned(raw: String) {
+        _lastScannedQr.value = raw
+        val parsed = TotpGenerator.parseOtpAuthUri(raw)
+        if (parsed != null) {
+            viewModelScope.launch {
+                val updated = listOf(parsed) + totpAccounts.value
+                prefs.saveTotpAccounts(updated)
+                _selectedTotpIndex.value = 0
+                delay(80)
+                syncTotpToHud(updated.firstOrNull())
+                showBanner("La til 2FA: ${parsed.issuer} (${parsed.accountName})")
+            }
+        } else {
+            pushHudPayload(HudContentMode.QR_TOTP, "QR Skannet", raw)
+            sendG1CardOrText("QR-KODE", "Skannet tekst", raw)
+            showBanner("Skannet QR sendt til brillene")
+        }
+    }
+
+    fun addManualTotp(issuer: String, secret: String) {
+        val acc = TotpAccount(
+            id = "totp_${System.currentTimeMillis()}",
+            issuer = issuer.trim().ifBlank { "2FA" },
+            accountName = "Manuell",
+            secretBase32 = secret.trim().uppercase()
+        )
+        viewModelScope.launch {
+            val updated = listOf(acc) + totpAccounts.value
+            prefs.saveTotpAccounts(updated)
+            _selectedTotpIndex.value = 0
+            delay(80)
+            syncTotpToHud(acc)
+            showBanner("Lagret 2FA for ${acc.issuer}")
+        }
+    }
+
+    fun deleteTotpAccount(id: String) {
+        viewModelScope.launch {
+            val updated = totpAccounts.value.filterNot { it.id == id }
+            prefs.saveTotpAccounts(updated)
+            _selectedTotpIndex.value = 0
+            syncTotpToHud(updated.firstOrNull())
+        }
+    }
+
+    fun selectTotpAccount(idx: Int) {
+        _selectedTotpIndex.value = idx.coerceAtLeast(0)
+        syncTotpToHud()
+    }
+
+    private fun syncTotpToHud(overrideAcc: TotpAccount? = null) {
+        val acc = overrideAcc ?: totpAccounts.value.getOrNull(_selectedTotpIndex.value)
+        if (acc == null) {
+            pushHudPayload(HudContentMode.QR_TOTP, "2FA / TOTP", "Skann QR eller legg til Base32-nøkkel")
+            return
+        }
+        val (code, secsLeft) = TotpGenerator.generateCode(acc)
+        pushHudPayload(HudContentMode.QR_TOTP, "2FA • ${acc.issuer}", "$code (${secsLeft}s igjen)")
+        if (hudSettings.value.useG1BmpGraphics) {
+            val bmp = EvenG1MoreGraphics.renderTotpBmp(acc.issuer, acc.accountName, code, secsLeft, acc.periodSec)
+            bleHub.sendHudBmpToG1(EvenG1Graphics.encodeTo1BitBmp(bmp, hudSettings.value.invertG1Bmp))
+        } else {
+            bleHub.sendHudTextToG1("${acc.issuer}\n$code (${secsLeft}s)")
+        }
+    }
+
+    // --- 13. Kode-Agent Webhook ---
+    fun sendTestAgentWebhook() {
+        val item = AgentWebhookEvent(
+            id = "ag_${System.currentTimeMillis()}",
+            title = "Claude Code",
+            status = "FERDIG",
+            detail = "Test-webhook: Bygg & tester bestått!",
+            timeLabel = secFormat.format(Date())
+        )
+        _agentEvents.value = (listOf(item) + _agentEvents.value).take(25)
+        pushHudPayload(HudContentMode.AGENT_WEBHOOK, "${item.title} [${item.status}]", item.detail)
+        sendG1CardOrText(item.status, item.title, item.detail)
+        showBanner("Test-webhook sendt til brillene")
+    }
+
     fun saveHudSettings(settings: HudSettings) {
         viewModelScope.launch {
             prefs.saveHudSettings(settings)
             if (settings.invertG1Bmp != hudSettings.value.invertG1Bmp) {
                 when (_currentRoute.value) {
+                    AppRoute.GLANCE -> syncGlanceToHud()
+                    AppRoute.TRANSIT -> syncTransitToHud()
+                    AppRoute.POWER_STOCKS -> syncPowerStocksToHud()
+                    AppRoute.FITNESS_HUD -> syncFitnessToHud(audioFitnessEngine.fitness.value)
+                    AppRoute.TUNER_METRONOME -> syncTunerMetronomeToHud()
+                    AppRoute.NOISE_MONITOR -> syncNoiseMonitorToHud(audioFitnessEngine.noise.value, false)
+                    AppRoute.QR_TOTP -> syncTotpToHud()
                     AppRoute.NAVIGATION -> syncNavigationToGlasses()
                     AppRoute.BIKE_CAR_HUD -> syncSpeedDashboardToGlasses()
                     AppRoute.TRANSLATOR -> syncTranslatorToHud()
                     AppRoute.STEP_GUIDE -> syncStepGuideToHud()
                     AppRoute.MEDIA_HOME -> syncMediaHomeToHud()
                     AppRoute.G1_MIC -> syncChecklistToHud()
+                    AppRoute.ROAD_ALERTS -> syncRoadRadarToHud()
                     AppRoute.TV_SUBTITLES -> syncTvSubtitleToHud()
                     else -> Unit
                 }
             }
+        }
+    }
+
+    // --- 14. Statens vegvesen Fotoboks-, Vegarbeid- & Fjellovergang-radar ---
+    private fun maybeAutoStartRoadRadar() {
+        if (userPausedRoadRadar) return
+        val st = _roadRadarState.value
+        if (!st.active) {
+            _roadRadarState.value = st.copy(
+                active = true,
+                statusMessage = "Veg-radar aktiv i kart/HUD"
+            )
+        }
+        val stale = System.currentTimeMillis() - lastRoadFetchMs > 90_000L
+        if ((st.alerts.isEmpty() || stale) && !st.isLoading) {
+            refreshRoadAlerts(pushWarningToG1 = false)
+        }
+    }
+
+    fun toggleRoadRadar() {
+        val next = !_roadRadarState.value.active
+        userPausedRoadRadar = !next
+        _roadRadarState.value = _roadRadarState.value.copy(
+            active = next,
+            statusMessage = if (next) "Veg-radar aktivert — overvåker langs ruten" else "Veg-radar pauset"
+        )
+        if (next) {
+            navigationManager.startSensorsAndGps()
+            refreshRoadAlerts(pushWarningToG1 = true)
+            showBanner("Vegvesen-radar startet")
+        } else {
+            when (_currentRoute.value) {
+                AppRoute.NAVIGATION -> syncNavigationToGlasses()
+                AppRoute.BIKE_CAR_HUD -> syncSpeedDashboardToGlasses()
+                else -> syncRoadRadarToHud()
+            }
+            showBanner("Vegvesen-radar pauset")
+        }
+    }
+
+    fun refreshRoadAlerts(pushWarningToG1: Boolean = true) {
+        viewModelScope.launch {
+            navigationManager.startSensorsAndGps()
+            _roadRadarState.value = _roadRadarState.value.copy(isLoading = true, error = null)
+            val nav = navigationManager.state.value
+            val lat = nav.currentLat.takeIf { it != 0.0 } ?: 59.913868
+            val lon = nav.currentLon.takeIf { it != 0.0 } ?: 10.752245
+            lastRoadFetchLat = lat
+            lastRoadFetchLon = lon
+            lastRoadFetchMs = System.currentTimeMillis()
+            val updated = RoadAlertsEngine.fetchRoadAlertsAround(
+                lat = lat,
+                lon = lon,
+                datexConfig = datexConfig.value,
+                wasActive = _roadRadarState.value.active
+            )
+            _roadRadarState.value = updated
+            when (_currentRoute.value) {
+                AppRoute.NAVIGATION -> syncNavigationToGlasses()
+                AppRoute.BIKE_CAR_HUD -> syncSpeedDashboardToGlasses()
+                AppRoute.ROAD_ALERTS -> syncRoadRadarToHud()
+                else -> if (pushWarningToG1) syncRoadRadarToHud()
+            }
+        }
+    }
+
+    fun pushRoadAlertToG1(alert: RoadAlertItem) {
+        syncRoadRadarToHud(overrideAlert = alert)
+        showBanner("Sendte ${alert.type.shortBadge} til brillene")
+    }
+
+    fun saveDatexConfig(username: String, password: String) {
+        viewModelScope.launch {
+            prefs.saveDatexConfig(DatexConfig(username.trim(), password.trim()))
+            showBanner("DATEX II konto lagret — henter vegarbeid & fjelloverganger")
+            refreshRoadAlerts(pushWarningToG1 = true)
+        }
+    }
+
+    private fun onRoadRadarLocationUpdated(lat: Double, lon: Double) {
+        val st = _roadRadarState.value
+        val now = System.currentTimeMillis()
+        val fLat = lastRoadFetchLat
+        val fLon = lastRoadFetchLon
+        val movedFar = fLat == null || fLon == null ||
+            RoadAlertsEngine.haversineMeters(lat, lon, fLat, fLon) > 2500
+        if (movedFar && now - lastRoadFetchMs > 45_000L && !st.isLoading) {
+            refreshRoadAlerts(pushWarningToG1 = false)
+            return
+        }
+
+        if (st.alerts.isEmpty()) return
+        val recomputed = st.alerts.map { item ->
+            val d = if (item.type == RoadAlertType.SLIPPERY_ROAD && item.id == "frost_now") 0
+            else RoadAlertsEngine.haversineMeters(lat, lon, item.lat, item.lon)
+            item.copy(distanceMeters = d)
+        }.sortedBy { it.distanceMeters }
+
+        val nearestWarn = recomputed.firstOrNull {
+            it.distanceMeters <= 1200 || it.type == RoadAlertType.SLIPPERY_ROAD || it.isClosed
+        }
+        _roadRadarState.value = st.copy(alerts = recomputed, activeWarning = nearestWarn)
+
+        if (nearestWarn != null && nearestWarn.distanceMeters <= 600) {
+            val prevAlertMs = alertedRoadIdsMs[nearestWarn.id] ?: 0L
+            if (now - prevAlertMs > 45_000L) {
+                alertedRoadIdsMs[nearestWarn.id] = now
+                when (_currentRoute.value) {
+                    AppRoute.NAVIGATION -> syncNavigationToGlasses()
+                    AppRoute.BIKE_CAR_HUD -> syncSpeedDashboardToGlasses()
+                    else -> syncRoadRadarToHud(overrideAlert = nearestWarn)
+                }
+                if (!bleHub.g1Status.value.silentMode && aiConfig.value.ttsEnabled) {
+                    val speakDist = if (nearestWarn.distanceMeters > 0) " om ${nearestWarn.distanceMeters} meter" else ""
+                    voiceEngine.speak("Varsel: ${nearestWarn.title}$speakDist", aiConfig.value.speechLocaleTag)
+                }
+            }
+        } else {
+            when (_currentRoute.value) {
+                AppRoute.ROAD_ALERTS -> syncRoadRadarToHud()
+                AppRoute.NAVIGATION -> syncNavigationToGlasses()
+                else -> Unit
+            }
+        }
+    }
+
+    private fun syncRoadRadarToHud(overrideAlert: RoadAlertItem? = null) {
+        val st = _roadRadarState.value
+        val nav = navigationManager.state.value
+        val top = overrideAlert ?: st.activeWarning ?: st.alerts.firstOrNull()
+        val distStr = top?.let {
+            if (it.distanceMeters < 1000) "${it.distanceMeters}m"
+            else String.format(Locale.US, "%.1fkm", it.distanceMeters / 1000f)
+        } ?: ""
+        val body = if (top != null) {
+            "${top.type.shortBadge}: ${top.title} ($distStr)${st.currentSpeedLimitKmh?.let { " • Grense $it" } ?: ""}"
+        } else {
+            st.statusMessage
+        }
+        pushHudPayload(HudContentMode.ROAD_ALERTS, "Vegvesen-Radar", body)
+        if (hudSettings.value.useG1BmpGraphics) {
+            val bmp = EvenG1MoreGraphics.renderRoadAlertBmp(
+                speedKmh = nav.speedKmh.toInt(),
+                speedLimitKmh = st.currentSpeedLimitKmh,
+                alertBadge = top?.type?.shortBadge ?: "RADAR",
+                alertTitle = top?.title ?: "Klar • Ingen hindring",
+                distanceMeters = top?.distanceMeters,
+                roadTempC = st.roadTempC,
+                isWarning = overrideAlert != null || st.activeWarning != null
+            )
+            bleHub.sendHudBmpToG1(EvenG1Graphics.encodeTo1BitBmp(bmp, hudSettings.value.invertG1Bmp))
+        } else {
+            bleHub.sendHudTextToG1(body)
         }
     }
 
@@ -2190,6 +3802,7 @@ class LensLinkViewModel(application: Application) : AndroidViewModel(application
         stepTimerJob?.cancel()
         srtJob?.cancel()
         tvSubtitleHub.release()
+        audioFitnessEngine.release()
         miniApps.release()
         flicBridge.unregisterBroadcastReceiver()
         presentationManager.stopMonitoring()

@@ -50,6 +50,12 @@ data class TvSenderBusState(
     val lastStatus: String = "Klar for Android TV"
 )
 
+data class IncomingAgentWebhook(
+    val title: String,
+    val status: String,
+    val detail: String
+)
+
 object TvSenderBus {
     private val _state = MutableStateFlow(TvSenderBusState())
     val state: StateFlow<TvSenderBusState> = _state.asStateFlow()
@@ -102,6 +108,9 @@ class TvSubtitleNetworkHub(private val context: Context) {
 
     private val _incomingSubtitles = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 32)
     val incomingSubtitles: SharedFlow<Pair<String, String>> = _incomingSubtitles.asSharedFlow()
+
+    private val _incomingAgentEvents = MutableSharedFlow<IncomingAgentWebhook>(extraBufferCapacity = 32)
+    val incomingAgentEvents: SharedFlow<IncomingAgentWebhook> = _incomingAgentEvents.asSharedFlow()
 
     private val _discoveredPhones = MutableStateFlow<List<String>>(emptyList())
     val discoveredPhones: StateFlow<List<String>> = _discoveredPhones.asStateFlow()
@@ -226,10 +235,38 @@ class TvSubtitleNetworkHub(private val context: Context) {
                     }
                     writeHttpResponse(out, 200, """{"ok":true}""")
                 }
+                requestLine.startsWith("POST /agent", ignoreCase = true) ||
+                    requestLine.startsWith("POST /notify", ignoreCase = true) -> {
+                    val evt = parseAgentPayload(bodyStr)
+                    _incomingAgentEvents.tryEmit(evt)
+                    val cur = _serverState.value
+                    _serverState.value = cur.copy(
+                        receivedCount = cur.receivedCount + 1,
+                        lastSenderNote = "Agent: ${evt.title.take(28)}"
+                    )
+                    writeHttpResponse(out, 200, """{"ok":true,"received":"agent"}""")
+                }
                 else -> {
-                    writeHttpResponse(out, 200, """{"app":"LensLink TV Subtitle Hub"}""")
+                    writeHttpResponse(out, 200, """{"app":"LensLink Hub (TV & Agent)"}""")
                 }
             }
+        }
+    }
+
+    private fun parseAgentPayload(raw: String): IncomingAgentWebhook {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return IncomingAgentWebhook("Agent", "OK", "Tom webhook")
+        return runCatching {
+            val obj = JSONObject(trimmed)
+            val title = obj.optString("title", obj.optString("agent", "Claude Code")).ifBlank { "Claude Code" }
+            val status = obj.optString("status", obj.optString("event", "INFO")).ifBlank { "INFO" }
+            val detail = obj.optString(
+                "detail",
+                obj.optString("message", obj.optString("text", ""))
+            ).ifBlank { status }
+            IncomingAgentWebhook(title = title, status = status, detail = detail)
+        }.getOrElse {
+            IncomingAgentWebhook(title = "Webhook", status = "MELDING", detail = trimmed)
         }
     }
 

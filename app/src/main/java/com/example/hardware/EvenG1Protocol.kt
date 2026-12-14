@@ -15,6 +15,9 @@ object EvenG1Protocol {
     val NORDIC_UART_TX_UUID: UUID = UUID.fromString("6E400003-B5A3-F393-E0A9-E50E24DCCA9E")
     val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
+    const val CMD_BRIGHTNESS: Byte = 0x01
+    const val CMD_SILENT_MODE: Byte = 0x03
+    const val CMD_HEAD_UP: Byte = 0x0B
     const val CMD_MIC_CONTROL: Byte = 0x0E
     const val CMD_BMP_CHUNK: Byte = 0x15
     const val CMD_BMP_CRC: Byte = 0x16
@@ -22,9 +25,14 @@ object EvenG1Protocol {
     const val CMD_QUICK_NOTE: Byte = 0x1E
     const val CMD_BMP_END: Byte = 0x20
     const val CMD_HEARTBEAT: Byte = 0x25
+    const val CMD_BATTERY: Byte = 0x2C
     const val CMD_SEND_TEXT: Byte = 0x4E
     const val CMD_DEVICE_EVENT: Byte = 0xF5.toByte()
     const val ACK_SUCCESS: Byte = 0xC9.toByte()
+
+    const val SCREEN_STATUS_NEW_TEXT: Byte = 0x31
+    const val SCREEN_STATUS_AI_DISPLAYING: Byte = 0x41
+    const val SCREEN_STATUS_AI_DONE: Byte = 0x71
 
     private val BMP_STORAGE_ADDRESS = byteArrayOf(0x00, 0x1C, 0x00, 0x00)
     private var seqCounter = 0
@@ -44,19 +52,40 @@ object EvenG1Protocol {
     fun buildMicControlPacket(enable: Boolean): ByteArray =
         byteArrayOf(CMD_MIC_CONTROL, if (enable) 0x01 else 0x00)
 
+    fun buildBrightnessPacket(level0to42: Int, autoBrightness: Boolean = false): ByteArray =
+        byteArrayOf(
+            CMD_BRIGHTNESS,
+            level0to42.coerceIn(0, 42).toByte(),
+            if (autoBrightness) 0x01 else 0x00
+        )
+
+    fun buildSilentModePacket(silent: Boolean): ByteArray =
+        byteArrayOf(CMD_SILENT_MODE, if (silent) 0x0C else 0x0A)
+
+    fun buildHeadUpPacket(enabled: Boolean, angleDeg: Int = 25): ByteArray =
+        byteArrayOf(
+            CMD_HEAD_UP,
+            if (enabled) 0x01 else 0x00,
+            angleDeg.coerceIn(0, 60).toByte()
+        )
+
+    fun buildBatteryQueryPacket(): ByteArray =
+        byteArrayOf(CMD_BATTERY, 0x01)
+
     fun buildTextPackets(
         text: String,
         currentPage: Int = 1,
         totalPages: Int = 1,
-        screenStatus: Byte = 0x31
+        screenStatus: Byte = SCREEN_STATUS_NEW_TEXT,
+        maxChunkBytes: Int = 190
     ): List<ByteArray> {
         val formatted = wrapForG1Display(text)
         val allBytes = formatted.toByteArray(StandardCharsets.UTF_8)
-        val maxChunkBytes = 190
+        val safeChunk = maxChunkBytes.coerceIn(14, 190)
         val chunks = if (allBytes.isEmpty()) {
             listOf(ByteArray(0))
         } else {
-            allBytes.toList().chunked(maxChunkBytes).map { it.toByteArray() }
+            allBytes.toList().chunked(safeChunk).map { it.toByteArray() }
         }
 
         val seq = nextSeq()
@@ -75,6 +104,27 @@ object EvenG1Protocol {
             System.arraycopy(chunk, 0, packet, 9, chunk.size)
             packet
         }
+    }
+
+    /**
+     * Single-packet (<=190B) raw 0x4E text frame that preserves spaces/newlines for high-FPS G1 games.
+     */
+    fun buildRawTextFramePacket(rawGridText: String, screenStatus: Byte = 0x31): ByteArray {
+        val bytes = rawGridText.toByteArray(StandardCharsets.UTF_8)
+        val len = bytes.size.coerceAtMost(190)
+        val seq = nextSeq()
+        val packet = ByteArray(9 + len)
+        packet[0] = CMD_SEND_TEXT
+        packet[1] = seq
+        packet[2] = 0x01
+        packet[3] = 0x00
+        packet[4] = screenStatus
+        packet[5] = 0x00
+        packet[6] = 0x00
+        packet[7] = 0x01
+        packet[8] = 0x01
+        System.arraycopy(bytes, 0, packet, 9, len)
+        return packet
     }
 
     /**

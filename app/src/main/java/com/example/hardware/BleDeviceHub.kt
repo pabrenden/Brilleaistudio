@@ -33,6 +33,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
 private const val TAG = "BleDeviceHub"
@@ -42,6 +44,12 @@ data class G1ConnectionStatus(
     val rightConnected: Boolean = false,
     val leftName: String? = null,
     val rightName: String? = null,
+    val leftBatteryPct: Int? = null,
+    val rightBatteryPct: Int? = null,
+    val g1BrightnessLevel: Int = 28,
+    val silentMode: Boolean = false,
+    val headUpEnabled: Boolean = true,
+    val headUpAngleDeg: Int = 25,
     val lastAckHex: String? = null,
     val flicConnectedName: String? = null,
     val autoReconnectActive: Boolean = false,
@@ -84,6 +92,10 @@ class BleDeviceHub(private val context: Context) {
     private var rightGatt: BluetoothGatt? = null
     private var leftRxChar: BluetoothGattCharacteristic? = null
     private var rightRxChar: BluetoothGattCharacteristic? = null
+    private var leftMtu: Int = 23
+    private var rightMtu: Int = 23
+    private var leftServicesRequested = false
+    private var rightServicesRequested = false
     private var flicGatt: BluetoothGatt? = null
 
     private var leftTargetDevice: Pair<BluetoothDevice, String>? = null
@@ -91,6 +103,7 @@ class BleDeviceHub(private val context: Context) {
     private var flicTargetDevice: Pair<BluetoothDevice, String>? = null
     private var manualDisconnect = false
 
+    private val g1WriteMutex = Mutex()
     private var heartbeatJob: Job? = null
     private var scanJob: Job? = null
     private var leftReconnectJob: Job? = null
@@ -311,36 +324,103 @@ class BleDeviceHub(private val context: Context) {
         _bleStatusMessage.value = "Frakoblet alle BLE-enheter"
     }
 
-    fun sendHudTextToG1(text: String, page: Int = 1, totalPages: Int = 1) {
+    private var textSendJob: Job? = null
+    private var bmpSendJob: Job? = null
+    @Volatile
+    private var latestPendingBmp: ByteArray? = null
+
+    private fun currentMaxPayloadBytes(): Int {
+        val st = _g1Status.value
+        val activeMtus = buildList {
+            if (st.leftConnected) add(leftMtu)
+            if (st.rightConnected) add(rightMtu)
+        }
+        val minMtu = activeMtus.minOrNull() ?: 251
+        // If MTU hasn't updated from 23 yet, try 190 only if MTU > 23, else safe 14-190
+        return if (minMtu <= 23) 18 else (minMtu - 14).coerceIn(18, 190)
+    }
+
+    fun sendHudTextToG1(
+        text: String,
+        page: Int = 1,
+        totalPages: Int = 1,
+        screenStatus: Byte = EvenG1Protocol.SCREEN_STATUS_NEW_TEXT,
+        exitMicFirst: Boolean = false
+    ) {
         if (!_g1Status.value.anyGlassesConnected || text.isBlank()) return
-        val packets = EvenG1Protocol.buildTextPackets(text, page, totalPages)
-        scope.launch {
-            packets.forEach { packet ->
-                writeToG1(packet)
-                delay(24)
+        bmpSendJob?.cancel()
+        latestPendingBmp = null
+        textSendJob?.cancel()
+        textSendJob = scope.launch {
+            if (exitMicFirst) {
+                writeToG1Suspend(EvenG1Protocol.buildMicControlPacket(false))
+                delay(45L)
+            }
+            val maxChunk = currentMaxPayloadBytes()
+            val packets = EvenG1Protocol.buildTextPackets(
+                text = text,
+                currentPage = page,
+                totalPages = totalPages,
+                screenStatus = screenStatus,
+                maxChunkBytes = maxChunk
+            )
+            packets.forEachIndexed { idx, packet ->
+                writeToG1Suspend(packet)
+                if (idx < packets.lastIndex) delay(16L)
             }
         }
     }
 
-    fun sendHudBmpToG1(bmpBytes: ByteArray) {
+    fun sendFastGameFrameToG1(gridText: String) {
+        if (!_g1Status.value.anyGlassesConnected || gridText.isBlank()) return
+        val pkt = EvenG1Protocol.buildRawTextFramePacket(gridText)
+        bmpSendJob?.cancel()
+        latestPendingBmp = null
+        textSendJob?.cancel()
+        textSendJob = scope.launch {
+            writeToG1Suspend(pkt)
+        }
+    }
+
+    fun sendHudBmpToG1(bmpBytes: ByteArray, exitEvenAiFirst: Boolean = false) {
         if (!_g1Status.value.anyGlassesConnected || bmpBytes.isEmpty()) return
-        val bundle = EvenG1Protocol.buildBmpTransferBundle(bmpBytes)
-        scope.launch {
-            bundle.dataPackets.forEach { pkt ->
-                writeToG1(pkt)
-                delay(18)
+        textSendJob?.cancel()
+        latestPendingBmp = bmpBytes
+        if (bmpSendJob?.isActive == true && !exitEvenAiFirst) return
+        if (exitEvenAiFirst) {
+            bmpSendJob?.cancel()
+        }
+        bmpSendJob = scope.launch {
+            if (exitEvenAiFirst) {
+                writeToG1Suspend(EvenG1Protocol.buildMicControlPacket(false))
+                delay(40L)
+                writeToG1Suspend(EvenG1Protocol.buildClearScreenPacket())
+                delay(40L)
             }
-            delay(24)
-            writeToG1(bundle.endPacket)
-            delay(24)
-            writeToG1(bundle.crcPacket)
+            while (isActive) {
+                val frame = latestPendingBmp ?: break
+                latestPendingBmp = null
+                val bundle = EvenG1Protocol.buildBmpTransferBundle(frame)
+                bundle.dataPackets.forEach { pkt ->
+                    writeToG1Suspend(pkt)
+                    delay(10L)
+                }
+                delay(16L)
+                writeToG1Suspend(bundle.endPacket)
+                delay(16L)
+                writeToG1Suspend(bundle.crcPacket)
+                delay(22L)
+            }
         }
     }
 
     fun clearG1Display() {
         if (!_g1Status.value.anyGlassesConnected) return
+        textSendJob?.cancel()
+        bmpSendJob?.cancel()
+        latestPendingBmp = null
         scope.launch {
-            writeToG1(EvenG1Protocol.buildClearScreenPacket())
+            writeToG1Suspend(EvenG1Protocol.buildClearScreenPacket())
         }
     }
 
@@ -356,6 +436,45 @@ class BleDeviceHub(private val context: Context) {
             if (targetGatt != null && targetChar != null && hasBlePermissions()) {
                 writeCharacteristicCompat(targetGatt, targetChar, pkt)
             }
+        }
+    }
+
+    fun setG1Brightness(level0to42: Int, autoBrightness: Boolean = false) {
+        val clamped = level0to42.coerceIn(0, 42)
+        _g1Status.value = _g1Status.value.copy(g1BrightnessLevel = clamped)
+        if (!_g1Status.value.anyGlassesConnected) return
+        scope.launch {
+            writeToG1Suspend(EvenG1Protocol.buildBrightnessPacket(clamped, autoBrightness))
+        }
+    }
+
+    fun setG1SilentMode(silent: Boolean) {
+        _g1Status.value = _g1Status.value.copy(silentMode = silent)
+        if (!_g1Status.value.anyGlassesConnected) return
+        scope.launch {
+            writeToG1Suspend(EvenG1Protocol.buildSilentModePacket(silent))
+        }
+    }
+
+    fun setG1HeadUp(enabled: Boolean, angleDeg: Int = _g1Status.value.headUpAngleDeg) {
+        val clampedAngle = angleDeg.coerceIn(0, 60)
+        _g1Status.value = _g1Status.value.copy(headUpEnabled = enabled, headUpAngleDeg = clampedAngle)
+        if (!_g1Status.value.anyGlassesConnected) return
+        scope.launch {
+            writeToG1Suspend(EvenG1Protocol.buildHeadUpPacket(enabled, clampedAngle))
+        }
+    }
+
+    fun queryG1Battery() {
+        if (!_g1Status.value.anyGlassesConnected) return
+        scope.launch {
+            writeToG1Suspend(EvenG1Protocol.buildBatteryQueryPacket())
+        }
+    }
+
+    private suspend fun writeToG1Suspend(packet: ByteArray) {
+        g1WriteMutex.withLock {
+            writeToG1(packet)
         }
     }
 
@@ -376,17 +495,20 @@ class BleDeviceHub(private val context: Context) {
         characteristic: BluetoothGattCharacteristic,
         value: ByteArray
     ) {
+        val supportsNoResp =
+            (characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+        val writeType = if (supportsNoResp) {
+            BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+        } else {
+            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            gatt.writeCharacteristic(
-                characteristic,
-                value,
-                BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-            )
+            gatt.writeCharacteristic(characteristic, value, writeType)
         } else {
             @Suppress("DEPRECATION")
             characteristic.value = value
             @Suppress("DEPRECATION")
-            characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            characteristic.writeType = writeType
             @Suppress("DEPRECATION")
             gatt.writeCharacteristic(characteristic)
         }
@@ -397,9 +519,28 @@ class BleDeviceHub(private val context: Context) {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 Log.d(TAG, "G1 connected (${if (isLeft) "L" else "R"}): $deviceName")
-                gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED)
-                gatt.requestMtu(251)
-                gatt.discoverServices()
+                if (isLeft) {
+                    leftMtu = 23
+                    leftServicesRequested = false
+                } else {
+                    rightMtu = 23
+                    rightServicesRequested = false
+                }
+                gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+                val mtuReqOk = gatt.requestMtu(251)
+                if (!mtuReqOk) {
+                    if (isLeft) leftServicesRequested = true else rightServicesRequested = true
+                    gatt.discoverServices()
+                } else {
+                    scope.launch {
+                        delay(900L)
+                        val alreadyRequested = if (isLeft) leftServicesRequested else rightServicesRequested
+                        if (!alreadyRequested && hasBlePermissions()) {
+                            if (isLeft) leftServicesRequested = true else rightServicesRequested = true
+                            gatt.discoverServices()
+                        }
+                    }
+                }
                 _g1Status.value = if (isLeft) {
                     _g1Status.value.copy(leftConnected = true, leftName = deviceName, autoReconnectActive = true)
                 } else {
@@ -412,9 +553,13 @@ class BleDeviceHub(private val context: Context) {
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 if (isLeft) {
                     leftRxChar = null
+                    leftMtu = 23
+                    leftServicesRequested = false
                     _g1Status.value = _g1Status.value.copy(leftConnected = false, leftName = null)
                 } else {
                     rightRxChar = null
+                    rightMtu = 23
+                    rightServicesRequested = false
                     _g1Status.value = _g1Status.value.copy(rightConnected = false, rightName = null)
                 }
                 refreshConnectionFlags()
@@ -424,6 +569,16 @@ class BleDeviceHub(private val context: Context) {
                 } else {
                     _bleStatusMessage.value = "Frakoblet $deviceName"
                 }
+            }
+        }
+
+        override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
+            Log.d(TAG, "G1 MTU changed (${if (isLeft) "L" else "R"}): $mtu status=$status")
+            if (isLeft) leftMtu = mtu else rightMtu = mtu
+            val alreadyRequested = if (isLeft) leftServicesRequested else rightServicesRequested
+            if (!alreadyRequested && hasBlePermissions()) {
+                if (isLeft) leftServicesRequested = true else rightServicesRequested = true
+                gatt.discoverServices()
             }
         }
 
@@ -481,6 +636,19 @@ class BleDeviceHub(private val context: Context) {
                 val side = if (isLeft) "L" else "R"
                 _g1Status.value = _g1Status.value.copy(lastAckHex = "G1 $side Touch 0x${sub.toString(16)}")
                 _g1TouchEvents.tryEmit(isLeft to subByte)
+            }
+            (cmd.toInt() and 0xFF) == 0x2C && value.size >= 2 -> {
+                val pct = if (value.size >= 3 && (value[1].toInt() and 0xFF) == 0x66) {
+                    value[2].toInt() and 0xFF
+                } else {
+                    value[1].toInt() and 0xFF
+                }.coerceIn(0, 100)
+                val st = _g1Status.value
+                _g1Status.value = if (isLeft) {
+                    st.copy(leftBatteryPct = pct, lastAckHex = "G1 L Batteri $pct%")
+                } else {
+                    st.copy(rightBatteryPct = pct, lastAckHex = "G1 R Batteri $pct%")
+                }
             }
             (cmd.toInt() and 0xFF) == 0xF1 -> {
                 // Even G1 LC3 audio stream frame
@@ -641,8 +809,11 @@ class BleDeviceHub(private val context: Context) {
     private fun ensureHeartbeatRunning() {
         if (heartbeatJob?.isActive == true) return
         heartbeatJob = scope.launch {
+            delay(1_200L)
             while (isActive && _g1Status.value.anyGlassesConnected) {
-                writeToG1(EvenG1Protocol.buildHeartbeatPacket())
+                writeToG1Suspend(EvenG1Protocol.buildHeartbeatPacket())
+                delay(200L)
+                writeToG1Suspend(EvenG1Protocol.buildBatteryQueryPacket())
                 delay(12_000L)
             }
         }
